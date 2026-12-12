@@ -1,7 +1,7 @@
 import AppKit
 
 @main
-enum AppleMusicLyricsApp {
+enum AppleMenubarLyricsApp {
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()

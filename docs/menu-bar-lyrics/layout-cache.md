@@ -9,7 +9,7 @@
 
 ## 本次改动
 
-绘制（[KaraokeStatusTitleView](../../Sources/AppleMusicLyrics/UI/MenuBar/KaraokeStatusTitleView.swift) 的 `drawLine`）：
+绘制（[KaraokeStatusTitleView](../../Sources/AppleMenubarLyrics/UI/MenuBar/KaraokeStatusTitleView.swift) 的 `drawLine`）：
 
 - 改用 `CTLine` 排版和 `CTLineDraw` 绘制。前景色通过 `kCTForegroundColorFromContextAttributeName` 取自绘制上下文。
 - 把所有“未唱”区域和“已唱”区域分别合成一条裁剪路径，各绘制一次，不再按片段、按字形逐个裁剪。
@@ -19,7 +19,7 @@
 
 - 新增 `PreparedLine`，缓存文本、尺寸、`CTLine`、分段和前缀宽度，缓存键为（歌词行、是否暂停、字数上限）。同一行歌词的后续采样直接复用。
 - 播放中，在主队列空闲时预先排版下一行；换行时若下一行的缓存与当前请求一致，直接取用。暂停或没有下一行时丢弃预排版结果。
-- [MenuBarController](../../Sources/AppleMusicLyrics/MenuBarController.swift) 的 `updateKaraokeProgress` 把下一行传给视图。
+- [MenuBarController](../../Sources/AppleMenubarLyrics/MenuBarController.swift) 的 `updateKaraokeProgress` 把下一行传给视图。
 - 删除 `measuredWidth` / `measuredHeight`，尺寸来自缓存。
 
 ## 实测

@@ -1,5 +1,5 @@
 import XCTest
-@testable import AppleMusicLyrics
+@testable import AppleMenubarLyrics
 
 final class AppleMusicCacheIntegrationTests: XCTestCase {
     func testCurrentMusicTrackWhenExplicitlyEnabled() throws {

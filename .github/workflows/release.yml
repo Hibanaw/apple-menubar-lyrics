@@ -73,5 +73,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             dist/release/* \
             --verify-tag \
-            --title "Apple Music Lyrics ${GITHUB_REF_NAME#v}" \
+            --title "Apple Menubar Lyrics ${GITHUB_REF_NAME#v}" \
             --generate-notes

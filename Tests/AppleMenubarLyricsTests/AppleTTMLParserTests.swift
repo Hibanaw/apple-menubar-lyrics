@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import AppleMusicLyrics
+@testable import AppleMenubarLyrics
 
 final class AppleTTMLParserTests: XCTestCase {
     func testParsesWordTimingAndPreservesSeparators() throws {

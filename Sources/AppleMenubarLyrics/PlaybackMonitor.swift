@@ -12,7 +12,7 @@ final class PlaybackMonitor {
     }
 
     private static let sampleInterval: TimeInterval = 0.25
-    private static let helperName = "AppleMusicLyricsPlaybackHelper"
+    private static let helperName = "AppleMenubarLyricsPlaybackHelper"
 
     private struct HelperResponse: Decodable {
         let kind: String

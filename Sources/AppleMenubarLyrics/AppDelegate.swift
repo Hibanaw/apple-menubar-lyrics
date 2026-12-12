@@ -4,13 +4,10 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let uiState = AppUIState()
     private lazy var menuBar = MenuBarController(state: uiState)
-    private lazy var floating = FloatingLyricsController(state: uiState)
     private lazy var settingsWindow = SettingsWindowController(state: uiState)
     private let playbackMonitor = PlaybackMonitor()
     private let lyricsService = LyricsService()
     private let playbackController = MusicPlaybackController()
-    private let globalHotKeys = GlobalHotKeyController()
-    private let updateService = UpdateService()
     private let logger = DiagnosticLogger.shared
 
     private var currentTrackKey: String?
@@ -24,7 +21,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastDisplayedLine: String?
     private var lastTrackKeyForUI: String?
     private var lastLoggedPlaybackState: String?
-    private var updateTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         logger.startSession()
@@ -35,35 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         uiState.onRefreshLyrics = { [weak self] in
             self?.forceRefreshLyrics()
         }
-        uiState.onCheckForUpdates = { [weak self] in
-            self?.checkForUpdates(manual: true)
-        }
-        uiState.onFloatingStyleChanged = { [weak self] in
-            self?.floating.reloadLyricsStyle()
-        }
-        uiState.onFloatingAppearanceChanged = { [weak self] in
-            self?.floating.applyAppearancePreferences()
-        }
-        uiState.onFloatingSpaceChanged = { [weak self] in
-            self?.floating.applySpacePreferences()
-        }
-        uiState.onFloatingSupplementaryChanged = { [weak self] in
-            self?.floating.applySupplementaryPreferences()
-        }
-        uiState.onSelectFloatingMode = { [weak self] mode in
-            self?.floating.applyMode(mode, animated: true)
-        }
-        uiState.onMenuBarColorsChanged = { [weak self] in
-            self?.menuBar.reloadColors()
-        }
-        uiState.onToggleFloating = { [weak self] in
-            self?.floating.toggle()
-        }
-        uiState.onToggleFloatingLock = { [weak self] in
-            self?.floating.toggleLocked()
-        }
-        uiState.onToggleFloatingClickThrough = { [weak self] in
-            self?.floating.toggleClickThrough()
+        uiState.onMenuBarStyleChanged = { [weak self] in
+            self?.menuBar.reloadStyle()
         }
         uiState.onSeek = { [weak self] position in
             self?.playbackController.seek(to: position) {
@@ -106,131 +75,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
         }
 
-        floating.onSeek = { [weak self] position in
-            self?.playbackController.seek(to: position) {
-                self?.playbackMonitor.sampleNow()
-            }
-        }
-        globalHotKeys.onToggleFloating = { [weak self] in
-            self?.floating.toggle()
-        }
-        globalHotKeys.onToggleLock = { [weak self] in
-            self?.floating.toggleLocked()
-        }
-
-        floating.onVisibilityChanged = { [weak self] visible in
-            AppPreferences.floatingLyricsVisible = visible
-            self?.uiState.floatingVisible = visible
-        }
-        floating.onInteractionChanged = { [weak self] locked, clickThrough in
-            self?.uiState.floatingLocked = locked
-            self?.uiState.floatingClickThrough = clickThrough
-        }
-
-        let showFloating = AppPreferences.floatingLyricsVisible
-        floating.setVisible(showFloating)
-        uiState.floatingVisible = showFloating
-        uiState.floatingLocked = AppPreferences.floatingLyricsLocked
-        uiState.floatingClickThrough = AppPreferences.floatingLyricsClickThrough
-
         apply(.idle)
         playbackMonitor.start()
-        checkForUpdates(manual: false)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         logger.info("Application terminating")
-        updateTask?.cancel()
         playbackMonitor.stop()
-    }
-
-    // MARK: - Updates
-
-    private func checkForUpdates(manual: Bool) {
-        if !manual,
-           let lastCheck = AppPreferences.lastUpdateCheck,
-           Date().timeIntervalSince(lastCheck) < 24 * 60 * 60 {
-            return
-        }
-        guard updateTask == nil else { return }
-
-        if manual { uiState.isCheckingForUpdates = true }
-        updateTask = Task { [weak self, updateService] in
-            do {
-                let update = try await updateService.checkForUpdate()
-                guard !Task.isCancelled else { return }
-                guard let self else { return }
-                AppPreferences.lastUpdateCheck = Date()
-                self.updateTask = nil
-                self.uiState.isCheckingForUpdates = false
-                if let update {
-                    let version = update.version.description
-                    if manual || AppPreferences.lastNotifiedUpdateVersion != version {
-                        AppPreferences.lastNotifiedUpdateVersion = version
-                        self.present(update: update)
-                    }
-                } else if manual {
-                    self.presentMessage(
-                        title: L("已是最新版本", "Up to Date"),
-                        message: L("当前安装的 Apple Music Lyrics 已是最新版本。", "You are running the latest version of Apple Music Lyrics.")
-                    )
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                guard let self else { return }
-                self.updateTask = nil
-                self.uiState.isCheckingForUpdates = false
-                self.logger.warning("Update check failed: \(error.localizedDescription)")
-                if manual {
-                    self.presentMessage(
-                        title: L("无法检查更新", "Unable to Check for Updates"),
-                        message: error.localizedDescription
-                    )
-                }
-            }
-        }
-    }
-
-    private func present(update: AppUpdate) {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = L("发现新版本 \(update.version)", "New Version \(update.version) Available")
-        alert.informativeText = L(
-            "应用会从 GitHub 下载并验证更新，然后安装新版并重新打开。",
-            "The app will download and verify the update from GitHub, then install it and reopen."
-        )
-        alert.addButton(withTitle: L("安装并重启", "Install and Relaunch"))
-        alert.addButton(withTitle: L("稍后", "Later"))
-        if alert.runModal() == .alertFirstButtonReturn { install(update) }
-    }
-
-    private func install(_ update: AppUpdate) {
-        uiState.isCheckingForUpdates = true
-        updateTask = Task { [weak self, updateService] in
-            do {
-                try await UpdateInstaller().install(version: update.version) { directory in
-                    try await updateService.download(update, to: directory)
-                }
-                NSApp.terminate(nil)
-            } catch {
-                guard !Task.isCancelled else { return }
-                guard let self else { return }
-                self.updateTask = nil
-                self.uiState.isCheckingForUpdates = false
-                self.logger.warning("Update failed: \(error.localizedDescription)")
-                self.presentMessage(title: L("安装更新失败", "Installation Failed"), message: error.localizedDescription)
-            }
-        }
-    }
-
-    private func presentMessage(title: String, message: String) {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
-        alert.addButton(withTitle: L("好", "OK"))
-        alert.runModal()
     }
 
     private func openMusic() {
@@ -376,7 +227,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if case .showing(let track, let lyrics, let currentLine) = status {
             if lastTrackKeyForUI == track.identityKey, lastDisplayedLine == currentLine {
                 menuBar.updateKaraokeProgress(track: track, lyrics: lyrics)
-                floating.updateHighlight(for: track, lyrics: lyrics)
                 return
             }
             lastTrackKeyForUI = track.identityKey
@@ -388,7 +238,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         uiState.apply(status: status)
         menuBar.apply(status: status)
-        floating.apply(status: status)
     }
 
     // MARK: - Lyrics export

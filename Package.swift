@@ -2,23 +2,23 @@
 import PackageDescription
 
 let package = Package(
-    name: "AppleMusicLyrics",
+    name: "AppleMenubarLyrics",
     platforms: [
         .macOS(.v12)
     ],
     targets: [
         .executableTarget(
-            name: "AppleMusicLyrics",
-            path: "Sources/AppleMusicLyrics"
+            name: "AppleMenubarLyrics",
+            path: "Sources/AppleMenubarLyrics"
         ),
         .executableTarget(
-            name: "AppleMusicLyricsPlaybackHelper",
+            name: "AppleMenubarLyricsPlaybackHelper",
             path: "Sources/PlaybackHelper"
         ),
         .testTarget(
-            name: "AppleMusicLyricsTests",
-            dependencies: ["AppleMusicLyrics"],
-            path: "Tests/AppleMusicLyricsTests"
+            name: "AppleMenubarLyricsTests",
+            dependencies: ["AppleMenubarLyrics"],
+            path: "Tests/AppleMenubarLyricsTests"
         )
     ]
 )

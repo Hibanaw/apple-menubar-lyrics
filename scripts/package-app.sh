@@ -4,14 +4,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-APP_NAME="Apple Music Lyrics"
+APP_NAME="Apple Menubar Lyrics"
 DIST="$ROOT/dist"
 APP="$DIST/$APP_NAME.app"
 CONTENTS="$APP/Contents"
 MACOS="$CONTENTS/MacOS"
 RESOURCES="$CONTENTS/Resources"
 HELPERS="$CONTENTS/Helpers"
-ENTITLEMENTS="$ROOT/AppleMusicLyrics.entitlements"
+ENTITLEMENTS="$ROOT/AppleMenubarLyrics.entitlements"
 APP_ICON="$ROOT/Resources/AppIcon.icns"
 VERSION="${VERSION:-1.0.0}"
 BUILD_NUMBER="${BUILD_NUMBER:-1}"
@@ -40,8 +40,8 @@ echo "→ Building release binary…"
 swift build "${BUILD_ARGS[@]}"
 
 BIN_DIR="$(swift build "${BUILD_ARGS[@]}" --show-bin-path)"
-BIN="$BIN_DIR/AppleMusicLyrics"
-HELPER_BIN="$BIN_DIR/AppleMusicLyricsPlaybackHelper"
+BIN="$BIN_DIR/AppleMenubarLyrics"
+HELPER_BIN="$BIN_DIR/AppleMenubarLyricsPlaybackHelper"
 if [[ ! -x "$BIN" ]]; then
   echo "Binary not found: $BIN" >&2
   exit 1
@@ -54,10 +54,10 @@ fi
 echo "→ Assembling $APP"
 rm -rf "$APP"
 mkdir -p "$MACOS" "$RESOURCES" "$HELPERS"
-cp "$BIN" "$MACOS/AppleMusicLyrics"
-cp "$HELPER_BIN" "$HELPERS/AppleMusicLyricsPlaybackHelper"
+cp "$BIN" "$MACOS/AppleMenubarLyrics"
+cp "$HELPER_BIN" "$HELPERS/AppleMenubarLyricsPlaybackHelper"
 cp "$APP_ICON" "$RESOURCES/AppIcon.icns"
-chmod +x "$MACOS/AppleMusicLyrics" "$HELPERS/AppleMusicLyricsPlaybackHelper"
+chmod +x "$MACOS/AppleMenubarLyrics" "$HELPERS/AppleMenubarLyricsPlaybackHelper"
 
 cat > "$CONTENTS/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -67,15 +67,15 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleExecutable</key>
-  <string>AppleMusicLyrics</string>
+  <string>AppleMenubarLyrics</string>
   <key>CFBundleIdentifier</key>
-  <string>local.applemusiclyrics</string>
+  <string>local.applemenubarlyrics</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Apple Music Lyrics</string>
+  <string>Apple Menubar Lyrics</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -87,7 +87,7 @@ cat > "$CONTENTS/Info.plist" <<'PLIST'
   <key>LSUIElement</key>
   <true/>
   <key>NSAppleEventsUsageDescription</key>
-  <string>Apple Music Lyrics needs to read the currently playing track from the Music app.</string>
+  <string>Apple Menubar Lyrics needs to read the currently playing track from the Music app.</string>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>
@@ -103,7 +103,7 @@ echo "→ Signing app with identity: $CODESIGN_IDENTITY"
   --options runtime \
   --entitlements "$ENTITLEMENTS" \
   --sign "$CODESIGN_IDENTITY" \
-  "$HELPERS/AppleMusicLyricsPlaybackHelper"
+  "$HELPERS/AppleMenubarLyricsPlaybackHelper"
 /usr/bin/codesign \
   --force \
   --deep \

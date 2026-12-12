@@ -1,12 +1,12 @@
 # Contributing
 
-Thanks for contributing to Apple Music Lyrics.
+Thanks for contributing to Apple Menubar Lyrics.
 
 ## Development Setup
 
 Requirements:
 
-- macOS 13 or later
+- macOS 12 or later
 - Swift 5.9 or Xcode 15 or later
 - Music.app for integration testing
 

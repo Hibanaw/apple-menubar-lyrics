@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 final class MusicPlaybackController {
-    private let queue = DispatchQueue(label: "local.applemusiclyrics.playback-control")
+    private let queue = DispatchQueue(label: "local.applemenubarlyrics.playback-control")
 
     func seek(to position: TimeInterval, completion: @escaping () -> Void) {
         let clamped = max(0, position)

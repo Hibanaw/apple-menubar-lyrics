@@ -6,8 +6,8 @@ cd "$ROOT"
 
 VERSION="${VERSION:-${1:-}}"
 BUILD_NUMBER="${BUILD_NUMBER:-1}"
-APP_NAME="Apple Music Lyrics"
-SLUG="Apple-Music-Lyrics"
+APP_NAME="Apple Menubar Lyrics"
+SLUG="Apple-Menubar-Lyrics"
 ARTIFACT_DIR="$ROOT/dist/release"
 STAGING_DIR="$ROOT/dist/dmg-staging"
 
@@ -20,7 +20,7 @@ VERSION="$VERSION" BUILD_NUMBER="$BUILD_NUMBER" UNIVERSAL=1 \
   "$ROOT/scripts/package-app.sh"
 
 APP="$ROOT/dist/$APP_NAME.app"
-BIN="$APP/Contents/MacOS/AppleMusicLyrics"
+BIN="$APP/Contents/MacOS/AppleMenubarLyrics"
 ARCHS="$(lipo -archs "$BIN")"
 if [[ "$ARCHS" != *"arm64"* || "$ARCHS" != *"x86_64"* ]]; then
   echo "Expected a universal binary, found: $ARCHS" >&2

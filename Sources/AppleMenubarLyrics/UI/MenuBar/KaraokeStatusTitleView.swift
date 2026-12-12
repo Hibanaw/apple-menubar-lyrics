@@ -148,9 +148,17 @@ final class KaraokeStatusTitleView: NSView {
         previousLine = nil
     }
 
-    func reloadColors() {
+    /// Re-reads the color and word-timing preferences and redraws.
+    func reloadStyle() {
         activeColor = AppPreferences.menuBarLyricsActiveColor
         inactiveColor = AppPreferences.menuBarLyricsInactiveColor
+        needsDisplay = true
+    }
+
+    // The menu bar switches between light and dark with the wallpaper, independent of the
+    // app's appearance. Redraw so the default colors re-resolve even while paused (no timer).
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
     }
 
@@ -223,7 +231,7 @@ final class KaraokeStatusTitleView: NSView {
 
         // CoreText lays out in unflipped space; the view is flipped, so the baseline sits at the ascender.
         let baseline = NSPoint(x: origin.x, y: origin.y + font.ascender)
-        let shouldSweep = hasWordTiming || AppPreferences.floatingLyricsSimulateWordTiming
+        let shouldSweep = hasWordTiming || AppPreferences.menuBarLyricsSimulateWordTiming
         guard shouldSweep else {
             draw(layout, color: activeColor, at: baseline, in: context)
             return

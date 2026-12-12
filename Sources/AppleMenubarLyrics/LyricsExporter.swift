@@ -98,7 +98,7 @@ enum LyricsExporter {
             if !track.album.isEmpty { output.append("[al:\(tagValue(track.album))]") }
             if track.duration > 0 { output.append("[length:\(lengthTag(track.duration))]") }
         }
-        output.append("[re:Apple Music Lyrics]")
+        output.append("[re:Apple Menubar Lyrics]")
         output.append("")
 
         for line in lyrics.lines {
