@@ -1,90 +1,8 @@
 import AppKit
 import SwiftUI
 
-private enum SettingsTab: String, CaseIterable, Identifiable {
-    case general
-    case menuBar
-    case diagnostics
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .general: return L("通用", "General")
-        case .menuBar: return L("菜单栏", "Menu Bar")
-        case .diagnostics: return L("诊断", "Diagnostics")
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .general: return "gearshape"
-        case .menuBar: return "menubar.rectangle"
-        case .diagnostics: return "stethoscope"
-        }
-    }
-}
-
+/// All settings on one scrolling page: menu bar first, then general options and diagnostics.
 struct SettingsView: View {
-    @ObservedObject var state: AppUIState
-    @State private var selectedTab: SettingsTab = .menuBar
-
-    var body: some View {
-        VStack(spacing: 0) {
-            tabBar
-            Divider()
-            ScrollView {
-                Group {
-                    switch selectedTab {
-                    case .general:
-                        GeneralSettingsPane(state: state)
-                    case .menuBar:
-                        MenuBarSettingsPane(state: state)
-                    case .diagnostics:
-                        DiagnosticsSettingsPane()
-                    }
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .frame(width: 580, height: 500)
-        .id(state.appLanguage)
-    }
-
-    private var tabBar: some View {
-        HStack(spacing: 6) {
-            ForEach(SettingsTab.allCases) { tab in
-                Button {
-                    selectedTab = tab
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: tab.symbol)
-                            .font(.system(size: 16, weight: .medium))
-                        Text(tab.title)
-                            .font(.system(size: 11, weight: selectedTab == tab ? .semibold : .regular))
-                    }
-                    .frame(width: 96, height: 48)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(selectedTab == tab ? Color.accentColor.opacity(0.14) : Color.clear)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .foregroundStyle(selectedTab == tab ? Color.accentColor : .secondary)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity)
-        .background(.ultraThinMaterial)
-    }
-}
-
-// MARK: - General
-
-private struct GeneralSettingsPane: View {
     @ObservedObject var state: AppUIState
 
     private var version: String {
@@ -92,68 +10,149 @@ private struct GeneralSettingsPane: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            SettingsCard(title: L("语言 / Language", "Language")) {
-                HStack {
-                    Text(L("界面语言", "Interface Language"))
-                    Spacer()
-                    Picker(
-                        "",
-                        selection: Binding(
-                            get: { state.appLanguage },
-                            set: { state.setAppLanguage($0) }
-                        )
-                    ) {
-                        ForEach(AppLanguage.allCases) { language in
-                            Text(language.title).tag(language)
-                        }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                MenuBarSettingsSection(state: state)
+                languageCard
+                DiagnosticsSettingsSection()
+                aboutFooter
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(width: 560, height: 640)
+        .id(state.appLanguage)
+    }
+
+    private var languageCard: some View {
+        SettingsCard(title: L("语言 / Language", "Language")) {
+            HStack {
+                Text(L("界面语言", "Interface Language"))
+                Spacer()
+                Picker(
+                    "",
+                    selection: Binding(
+                        get: { state.appLanguage },
+                        set: { state.setAppLanguage($0) }
+                    )
+                ) {
+                    ForEach(AppLanguage.allCases) { language in
+                        Text(language.title).tag(language)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 320)
                 }
-            }
-
-            SettingsCard(title: L("导出歌词默认选项", "Lyrics Export Options")) {
-                VStack(spacing: 12) {
-                    SettingsToggleRow(
-                        title: L("导出与拷贝时包含翻译", "Include Translation"),
-                        isOn: Binding(
-                            get: { state.exportIncludeTranslation },
-                            set: { state.setExportIncludeTranslation($0) }
-                        )
-                    )
-
-                    SettingsToggleRow(
-                        title: L("导出与拷贝时包含发音", "Include Pronunciation"),
-                        isOn: Binding(
-                            get: { state.exportIncludeTransliteration },
-                            set: { state.setExportIncludeTransliteration($0) }
-                        )
-                    )
-                }
-            }
-
-            SettingsCard(title: L("关于", "About")) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Apple Menubar Lyrics")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(L("版本 ", "Version ") + version)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 300)
             }
         }
+    }
+
+    private var aboutFooter: some View {
+        Text("Apple Menubar Lyrics · " + L("版本 ", "Version ") + version)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
     }
 }
 
 // MARK: - Menu Bar
 
-private struct MenuBarSettingsPane: View {
+private struct MenuBarSettingsSection: View {
     @ObservedObject var state: AppUIState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
+            SettingsCard(title: L("宽度", "Width")) {
+                VStack(spacing: 12) {
+                    SettingsToggleRow(
+                        title: L("根据屏幕自动选择", "Automatic"),
+                        isOn: Binding(
+                            get: { state.menuBarAutoWidth },
+                            set: { state.setMenuBarAutoWidth($0) }
+                        )
+                    )
+                    HStack(spacing: 12) {
+                        Slider(
+                            value: Binding(
+                                get: { state.menuBarWidth },
+                                set: { state.setMenuBarWidth($0) }
+                            ),
+                            in: AppPreferences.menuBarLyricsWidthRange,
+                            step: 10
+                        )
+                        Text("\(Int(state.menuBarWidth)) pt")
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 52, alignment: .trailing)
+                    }
+                    .disabled(state.menuBarAutoWidth)
+                }
+            }
+
+            SettingsCard(title: L("换句", "Line Change")) {
+                VStack(spacing: 12) {
+                    HStack {
+                        Text(L("效果", "Effect"))
+                        Spacer()
+                        Picker(
+                            "",
+                            selection: Binding(
+                                get: { state.menuBarTransition },
+                                set: { state.setMenuBarTransition($0) }
+                            )
+                        ) {
+                            ForEach(MenuBarLineTransition.allCases) { transition in
+                                Text(transition.title).tag(transition)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 280)
+                    }
+                    HStack(spacing: 12) {
+                        Text(L("提前", "Lead Time"))
+                        Slider(
+                            value: Binding(
+                                get: { state.menuBarLeadTime },
+                                set: { state.setMenuBarLeadTime($0) }
+                            ),
+                            in: AppPreferences.menuBarLyricsLeadTimeRange,
+                            step: 0.05
+                        )
+                        Text(String(format: "%.2f s", state.menuBarLeadTime))
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: 52, alignment: .trailing)
+                    }
+                    Text(L(
+                        "下一句会在开唱前这么多秒切换上来。",
+                        "The next line appears this many seconds before it is sung."
+                    ))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
+            SettingsCard(title: L("发音", "Pronunciation")) {
+                VStack(alignment: .leading, spacing: 8) {
+                    SettingsToggleRow(
+                        title: L("在歌词上方显示发音", "Show Pronunciation Above Lyrics"),
+                        isOn: Binding(
+                            get: { state.menuBarShowPronunciation },
+                            set: { state.setMenuBarShowPronunciation($0) }
+                        )
+                    )
+                    Text(L(
+                        "仅在歌曲提供发音（音译）时生效，菜单栏改为两行小字显示。翻译不会显示在菜单栏。",
+                        "Only for songs that come with pronunciation; the menu bar then shows two smaller rows. Translations are not shown in the menu bar."
+                    ))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             SettingsCard(title: L("卡拉 OK 歌词颜色", "Karaoke Colors")) {
                 VStack(spacing: 12) {
                     HStack {
@@ -190,13 +189,29 @@ private struct MenuBarSettingsPane: View {
             }
 
             SettingsCard(title: L("逐字高亮", "Word Highlight")) {
-                SettingsToggleRow(
-                    title: L("无逐字数据时模拟逐字推进", "Simulate Word-by-Word Sweep"),
-                    isOn: Binding(
-                        get: { state.menuBarSimulateWordTiming },
-                        set: { state.setMenuBarSimulateWordTiming($0) }
+                VStack(spacing: 12) {
+                    SettingsToggleRow(
+                        title: L("唱到的字轻轻浮起", "Float Words as They Are Sung"),
+                        isOn: Binding(
+                            get: { state.menuBarWordFloat },
+                            set: { state.setMenuBarWordFloat($0) }
+                        )
                     )
-                )
+                    SettingsToggleRow(
+                        title: L("长音发光", "Glow on Held Notes"),
+                        isOn: Binding(
+                            get: { state.menuBarWordGlow },
+                            set: { state.setMenuBarWordGlow($0) }
+                        )
+                    )
+                    SettingsToggleRow(
+                        title: L("无逐字数据时模拟逐字推进", "Simulate Word-by-Word Sweep"),
+                        isOn: Binding(
+                            get: { state.menuBarSimulateWordTiming },
+                            set: { state.setMenuBarSimulateWordTiming($0) }
+                        )
+                    )
+                }
             }
         }
     }
@@ -204,7 +219,8 @@ private struct MenuBarSettingsPane: View {
 
 // MARK: - Diagnostics
 
-private struct DiagnosticsSettingsPane: View {
+private struct DiagnosticsSettingsSection: View {
+    @State private var isExpanded = false
     @State private var logText: String = DiagnosticLogger.shared.contents()
     @State private var filterText: String = ""
     @State private var copiedFeedback = false
@@ -220,42 +236,45 @@ private struct DiagnosticsSettingsPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            SettingsCard(title: L("诊断日志", "Diagnostic Log")) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        TextField(L("搜索日志关键字…", "Filter logs…"), text: $filterText)
-                            .textFieldStyle(.roundedBorder)
-                        Button(L("刷新", "Refresh")) {
-                            logText = DiagnosticLogger.shared.contents()
-                        }
-                        Button(copiedFeedback ? L("已复制", "Copied") : L("复制", "Copy")) {
-                            let pasteboard = NSPasteboard.general
-                            pasteboard.clearContents()
-                            pasteboard.setString(DiagnosticLogger.shared.contents(), forType: .string)
-                            copiedFeedback = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                copiedFeedback = false
+            SettingsCard(title: L("诊断", "Diagnostics")) {
+                DisclosureGroup(L("诊断日志", "Diagnostic Log"), isExpanded: $isExpanded) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            TextField(L("搜索日志关键字…", "Filter logs…"), text: $filterText)
+                                .textFieldStyle(.roundedBorder)
+                            Button(L("刷新", "Refresh")) {
+                                logText = DiagnosticLogger.shared.contents()
+                            }
+                            Button(copiedFeedback ? L("已复制", "Copied") : L("复制", "Copy")) {
+                                let pasteboard = NSPasteboard.general
+                                pasteboard.clearContents()
+                                pasteboard.setString(DiagnosticLogger.shared.contents(), forType: .string)
+                                copiedFeedback = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                    copiedFeedback = false
+                                }
+                            }
+                            Button(L("在访达中显示", "Reveal in Finder")) {
+                                DiagnosticLogger.shared.prepareFile()
+                                NSWorkspace.shared.activateFileViewerSelecting([DiagnosticLogger.shared.logFileURL])
                             }
                         }
-                        Button(L("在访达中显示", "Reveal in Finder")) {
-                            DiagnosticLogger.shared.prepareFile()
-                            NSWorkspace.shared.activateFileViewerSelecting([DiagnosticLogger.shared.logFileURL])
-                        }
-                    }
 
-                    ScrollView {
-                        Text(filteredLog.isEmpty ? L("暂无日志", "No logs yet") : filteredLog)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(8)
+                        ScrollView {
+                            Text(filteredLog.isEmpty ? L("暂无日志", "No logs yet") : filteredLog)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(8)
+                        }
+                        .frame(height: 190)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.black.opacity(0.06))
+                        )
                     }
-                    .frame(height: 190)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.black.opacity(0.06))
-                    )
+                    .padding(.top, 8)
                 }
             }
         }
