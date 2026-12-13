@@ -8,6 +8,10 @@ final class MenuBarController: NSObject {
     private let popover = NSPopover()
     private let karaokeTitleView = KaraokeStatusTitleView()
     private let state: AppUIState
+    /// Whether the item currently has the track width (rather than a compact, variable one).
+    private var usesTrackWidth = false
+    /// `GlassPopoverPanel` on macOS 26 and later (stored untyped for the older deployment target).
+    private var glassPanelStorage: AnyObject?
 
     init(state: AppUIState) {
         self.state = state
@@ -25,26 +29,46 @@ final class MenuBarController: NSObject {
     /// Repaints the status bar title without rebuilding the popover.
     func updateKaraokeProgress(track: TrackInfo, lyrics: LyricsDocument) {
         updatePlaybackProgress(track: track)
-        guard let index = lyrics.lineIndex(at: track.position),
-              index < lyrics.lines.count else { return }
-        let nextLine = lyrics.lines.indices.contains(index + 1) ? lyrics.lines[index + 1] : nil
-        setKaraokeTitle(
-            line: lyrics.lines[index],
-            nextLine: nextLine,
-            track: track,
-            hasWordTiming: lyrics.hasKaraoke
-        )
+        guard lyrics.isSynced, !lyrics.lines.isEmpty else { return }
+        setKaraokeTitle(lyrics: lyrics, track: track)
     }
 
     func reloadStyle() {
         karaokeTitleView.reloadStyle()
+        if usesTrackWidth, let button = statusItem.button {
+            statusItem.length = trackItemLength(for: button)
+        }
+    }
+
+    /// The Liquid Glass panel that replaces the popover on macOS 26 and later, made on first use.
+    @available(macOS 26.0, *)
+    private var glassPanel: GlassPopoverPanel {
+        if let panel = glassPanelStorage as? GlassPopoverPanel {
+            return panel
+        }
+        let panel = GlassPopoverPanel(rootView: MenuBarPopoverView(state: state) { [weak self] in
+            self?.closePopover()
+        })
+        panel.onClose = { [weak self] in
+            self?.statusItem.button?.highlight(false)
+        }
+        glassPanelStorage = panel
+        return panel
+    }
+
+    private func closePopover() {
+        if #available(macOS 26.0, *) {
+            (glassPanelStorage as? GlassPopoverPanel)?.dismiss()
+        } else {
+            popover.performClose(nil)
+        }
     }
 
     private func configurePopover() {
         popover.behavior = .transient
         popover.animates = true
         let rootView = MenuBarPopoverView(state: state) { [weak self] in
-            self?.popover.performClose(nil)
+            self?.closePopover()
         }
         let hostingController = NSHostingController(rootView: rootView)
         if #available(macOS 13.0, *) {
@@ -75,9 +99,21 @@ final class MenuBarController: NSObject {
 
     @objc private func togglePopover(_ sender: Any?) {
         guard let button = statusItem.button else { return }
+        if #available(macOS 26.0, *) {
+            let panel = glassPanel
+            if panel.isShown {
+                panel.dismiss()
+            } else {
+                state.popoverOpenCount += 1
+                button.highlight(true)
+                panel.show(below: button)
+            }
+            return
+        }
         if popover.isShown {
             popover.performClose(sender)
         } else {
+            state.popoverOpenCount += 1
             // NSPopover centers itself on the item using contentSize, which otherwise still holds
             // the 250×250 default; the SwiftUI view then widens the window to the right only.
             if let contentView = popover.contentViewController?.view {
@@ -111,7 +147,7 @@ final class MenuBarController: NSObject {
             setTitle(truncate("… \(track.title)"), fixedWidth: true)
 
         case .showing(let track, let lyrics, let currentLine):
-            if lyrics.isSynced, lyrics.lineIndex(at: track.position) != nil {
+            if lyrics.isSynced, !lyrics.lines.isEmpty {
                 updateKaraokeProgress(track: track, lyrics: lyrics)
             } else {
                 let prefix = track.state == .paused ? "⏸ " : ""
@@ -136,6 +172,7 @@ final class MenuBarController: NSObject {
     private func setTitle(_ title: String, fixedWidth: Bool) {
         karaokeTitleView.deactivate()
         karaokeTitleView.isHidden = true
+        usesTrackWidth = fixedWidth
         if fixedWidth, let button = statusItem.button {
             statusItem.length = trackItemLength(for: button)
         } else {
@@ -146,6 +183,9 @@ final class MenuBarController: NSObject {
 
     /// The width used while a track is loaded, whether it shows lyrics or the song title.
     private func trackItemLength(for button: NSStatusBarButton) -> CGFloat {
+        if let width = AppPreferences.menuBarLyricsWidth {
+            return CGFloat(width)
+        }
         let screen = button.window?.screen ?? NSScreen.main
         let screenWidth = screen?.frame.width ?? 1440
         if let rightArea = screen?.auxiliaryTopRightArea, rightArea.width > 0 {
@@ -157,16 +197,16 @@ final class MenuBarController: NSObject {
         }
     }
 
-    private func setKaraokeTitle(line: LyricLine, nextLine: LyricLine?, track: TrackInfo, hasWordTiming: Bool) {
+    private func setKaraokeTitle(lyrics: LyricsDocument, track: TrackInfo) {
         guard let button = statusItem.button else { return }
 
         let displayText = karaokeTitleView.update(
-            line: line,
-            nextLine: nextLine,
+            lyrics: lyrics,
             track: track,
-            limit: 120,
-            hasWordTiming: hasWordTiming
+            placeholder: track.displayName,
+            limit: 120
         )
+        usesTrackWidth = true
         statusItem.length = trackItemLength(for: button)
         if button.attributedTitle.string != displayText {
             button.attributedTitle = NSAttributedString(
