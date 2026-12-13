@@ -9,87 +9,109 @@ struct MenuBarPopoverView: View {
     @State private var dragPosition: Double = 0
 
     private var activeTrack: TrackInfo? { state.currentTrack }
-    private var hasExportableLyrics: Bool {
-        guard let lyrics = state.currentLyrics else { return false }
-        return LyricsExportFormat.plainText.isAvailable(for: lyrics)
+
+    private var displayedLyrics: LyricsDocument? {
+        guard let lyrics = state.currentLyrics else { return nil }
+        let hasText = !lyrics.lines.isEmpty || !(lyrics.plainText ?? "").isEmpty
+        return hasText ? lyrics : nil
+    }
+
+    private var hasPronunciation: Bool {
+        state.currentLyrics?.lines.contains { !($0.transliteration ?? "").isEmpty } ?? false
+    }
+
+    /// Shown in place of the lyrics while a track has none to show yet.
+    private var lyricsPlaceholder: String? {
+        switch state.status {
+        case .loadingLyrics:
+            return L("正在载入歌词…", "Loading lyrics…")
+        case .noLyrics, .showing:
+            return L("这首歌没有歌词", "No lyrics for this song")
+        default:
+            return nil
+        }
+    }
+
+    private var playbackClock: PlaybackClock {
+        PlaybackClock(
+            position: activeTrack?.position ?? 0,
+            sampledAt: state.positionSampledAt,
+            isPlaying: activeTrack?.state == .playing
+        )
+    }
+
+    /// Same position the menu bar uses to pick its line, so both show the same line.
+    private var lyricsPosition: TimeInterval {
+        guard let track = activeTrack else { return 0 }
+        return track.position + (track.state == .playing ? state.menuBarLeadTime : 0)
     }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             playerCard
-            Divider().opacity(0.6)
+            if let lyrics = displayedLyrics {
+                PopoverLyricsView(
+                    lyrics: lyrics,
+                    position: lyricsPosition,
+                    clock: playbackClock,
+                    openCount: state.popoverOpenCount,
+                    showsPronunciation: state.menuBarShowPronunciation
+                ) { time in
+                    state.onSeek?(time)
+                }
+            } else if let placeholder = lyricsPlaceholder {
+                // Same height as the lyrics, so the panel doesn't jump while a new song loads.
+                Text(placeholder)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(Color.primary.opacity(0.32))
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: PopoverLyricsView.height)
+            }
             footerActionBar
         }
-        .padding(14)
+        .padding(12)
         .frame(width: 326)
-        .background(.regularMaterial)
+        .popoverBackground()
+        .noFocusRing()
         .id(state.appLanguage)
     }
 
-    // MARK: - Mini Player Card
+    // MARK: - Now Playing card
 
+    /// Laid out like the system Now Playing module: artwork on the left, then title,
+    /// "Artist — Album", the transport controls and the progress bar.
     private var playerCard: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 12) {
-                artworkThumbnail
-                    .onTapGesture {
-                        onDismiss()
-                        state.onOpenMusic?()
-                    }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(playerTitle)
-                        .font(.system(size: 14, weight: .semibold))
-                        .lineLimit(1)
-                        .foregroundStyle(.primary)
-                    Text(playerSubtitle)
-                        .font(.system(size: 11.5))
-                        .lineLimit(1)
-                        .foregroundStyle(.secondary)
-
-                    HStack(spacing: 16) {
-                        transportButton(symbol: "backward.fill", size: 13, help: L("上一首", "Previous Track")) {
-                            state.onPreviousTrack?()
-                        }
-                        transportButton(
-                            symbol: activeTrack?.state == .playing ? "pause.fill" : "play.fill",
-                            size: 16,
-                            help: activeTrack?.state == .playing ? L("暂停", "Pause") : L("播放", "Play")
-                        ) {
-                            state.onTogglePlayPause?()
-                        }
-                        transportButton(symbol: "forward.fill", size: 13, help: L("下一首", "Next Track")) {
-                            state.onNextTrack?()
-                        }
-                    }
-                    .padding(.top, 4)
-                    .disabled(activeTrack == nil)
-                    .opacity(activeTrack == nil ? 0.45 : 1)
+        HStack(spacing: 14) {
+            artworkThumbnail
+                .onTapGesture {
+                    onDismiss()
+                    state.onOpenMusic?()
                 }
-                Spacer(minLength: 0)
-            }
 
-            progressBar
+            VStack(alignment: .leading, spacing: 0) {
+                Text(playerTitle)
+                    .font(.system(size: 15, weight: .bold))
+                    .lineLimit(1)
+                    .foregroundStyle(.primary)
+                Text(playerSubtitle)
+                    .font(.system(size: 12.5))
+                    .lineLimit(1)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 1)
+
+                Spacer(minLength: 4)
+                transportControls
+                Spacer(minLength: 4)
+                progressBar
+            }
+            .frame(height: Self.artworkSize)
         }
         .padding(12)
-        .background {
-            ZStack {
-                Color.primary.opacity(0.06)
-                if let artwork = state.artworkImage {
-                    Image(nsImage: artwork)
-                        .resizable()
-                        .scaledToFill()
-                        .blur(radius: 28)
-                        .opacity(0.24)
-                }
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-        )
+        .cardChrome()
     }
+
+    private static let artworkSize: CGFloat = 92
 
     private var artworkThumbnail: some View {
         Group {
@@ -105,22 +127,47 @@ struct MenuBarPopoverView: View {
                         endPoint: .bottomTrailing
                     )
                     Image(systemName: "music.note")
-                        .font(.system(size: 22, weight: .medium))
+                        .font(.system(size: 28, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
             }
         }
-        .frame(width: 60, height: 60)
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+        .frame(width: Self.artworkSize, height: Self.artworkSize)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
         .help(L("打开 Apple Music", "Open Apple Music"))
+    }
+
+    private var transportControls: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            transportButton(symbol: "backward.fill", size: 17, help: L("上一首", "Previous Track")) {
+                state.onPreviousTrack?()
+            }
+            Spacer(minLength: 0)
+            transportButton(
+                symbol: activeTrack?.state == .playing ? "pause.fill" : "play.fill",
+                size: 23,
+                help: activeTrack?.state == .playing ? L("暂停", "Pause") : L("播放", "Play")
+            ) {
+                state.onTogglePlayPause?()
+            }
+            Spacer(minLength: 0)
+            transportButton(symbol: "forward.fill", size: 17, help: L("下一首", "Next Track")) {
+                state.onNextTrack?()
+            }
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(Color.primary.opacity(0.85))
+        .disabled(activeTrack == nil)
+        .opacity(activeTrack == nil ? 0.45 : 1)
     }
 
     private func transportButton(symbol: String, size: CGFloat, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
-                .frame(width: 24, height: 22)
+                .frame(width: 34, height: 28)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -132,15 +179,15 @@ struct MenuBarPopoverView: View {
         let current = isDraggingSlider ? dragPosition : min(duration, max(0, activeTrack?.position ?? 0))
         let fraction = duration > 0 ? min(1, max(0, current / duration)) : 0
 
-        return VStack(spacing: 4) {
+        return VStack(spacing: 3) {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.primary.opacity(0.14))
-                        .frame(height: 4)
+                        .fill(Color.primary.opacity(0.18))
+                        .frame(height: 5)
                     Capsule()
                         .fill(Color.accentColor)
-                        .frame(width: max(4, geo.size.width * fraction), height: 4)
+                        .frame(width: max(5, geo.size.width * fraction), height: 5)
                 }
                 .frame(height: 12)
                 .contentShape(Rectangle())
@@ -168,9 +215,9 @@ struct MenuBarPopoverView: View {
             HStack {
                 Text(formatTime(current))
                 Spacer()
-                Text("-\(formatTime(max(0, duration - current)))")
+                Text("\u{2212}" + formatTime(max(0, duration - current)))
             }
-            .font(.system(size: 10).monospacedDigit())
+            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
             .foregroundStyle(.secondary)
         }
     }
@@ -178,65 +225,55 @@ struct MenuBarPopoverView: View {
     // MARK: - Footer Action Bar
 
     private var footerActionBar: some View {
-        HStack(spacing: 8) {
-            FooterIconButton(symbol: "arrow.clockwise", label: L("刷新", "Refresh")) {
-                state.onRefreshLyrics?()
-            }
-
-            Menu {
-                ForEach(LyricsExportFormat.allCases, id: \.rawValue) { format in
-                    Button(L("导出为 \(format.title)…", "Export as \(format.title)…")) {
-                        onDismiss()
-                        state.onExportLyrics?(format)
-                    }
-                    .disabled(!(state.currentLyrics.map { format.isAvailable(for: $0) } ?? false))
+        footerGlassContainer {
+            HStack(spacing: 6) {
+                FooterIconButton(symbol: "arrow.clockwise", label: L("刷新", "Refresh")) {
+                    state.onRefreshLyrics?()
                 }
-                Divider()
-                Button(L("拷贝纯文本歌词", "Copy Plain Lyrics")) {
+
+                Spacer()
+
+                FooterIconButton(
+                    symbol: "character.phonetic",
+                    label: L("注音", "Phonetic"),
+                    isOn: state.menuBarShowPronunciation && hasPronunciation
+                ) {
+                    state.setMenuBarShowPronunciation(!state.menuBarShowPronunciation)
+                }
+                .disabled(!hasPronunciation)
+                .opacity(hasPronunciation ? 1 : 0.45)
+                .help(hasPronunciation
+                    ? L("在菜单栏和歌词里显示发音", "Show pronunciation in the menu bar and lyrics")
+                    : L("这首歌没有发音", "This song has no pronunciation"))
+
+                FooterIconButton(symbol: "gearshape", label: L("设置", "Settings")) {
                     onDismiss()
-                    state.onCopyLyrics?()
+                    state.onOpenSettings?()
                 }
-                .disabled(!hasExportableLyrics)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 11.5, weight: .medium))
-                    Text(L("导出", "Export"))
-                        .font(.system(size: 11.5, weight: .medium))
+
+                Button {
+                    onDismiss()
+                    state.onQuit?()
+                } label: {
+                    Image(systemName: "power")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 24)
+                        .footerChrome(isOn: false)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
-                )
+                .buttonStyle(.plain)
+                .help(L("退出 Apple Menubar Lyrics", "Quit Apple Menubar Lyrics"))
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .disabled(!hasExportableLyrics)
+        }
+    }
 
-            Spacer()
-
-            FooterIconButton(symbol: "gearshape", label: L("设置", "Settings")) {
-                onDismiss()
-                state.onOpenSettings?()
-            }
-
-            Button {
-                onDismiss()
-                state.onQuit?()
-            } label: {
-                Image(systemName: "power")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 26, height: 24)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(Color.primary.opacity(0.06))
-                    )
-            }
-            .buttonStyle(.plain)
-            .help(L("退出 Apple Menubar Lyrics", "Quit Apple Menubar Lyrics"))
+    /// Lets the footer's glass buttons render and blend as one group.
+    @ViewBuilder
+    private func footerGlassContainer<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: 6) { content() }
+        } else {
+            content()
         }
     }
 
@@ -257,27 +294,28 @@ struct MenuBarPopoverView: View {
             return L("打开“音乐”并开始播放", "Open Music to start")
         case .stopped:
             return L("播放已停止", "Playback Stopped")
-        case .loadingLyrics(let track):
-            return track.artist.isEmpty ? L("正在加载歌词…", "Loading lyrics…") : "\(track.artist) · \(L("加载歌词…", "Loading…"))"
-        case .showing(let track, _, _), .noLyrics(let track):
-            if track.artist.isEmpty {
+        case .loadingLyrics(let track), .showing(let track, _, _), .noLyrics(let track):
+            let parts = [track.artist, track.album].filter { !$0.isEmpty }
+            if parts.isEmpty {
                 return track.state == .paused ? L("已暂停", "Paused") : L("正在播放", "Playing")
             }
-            return track.artist
+            return parts.joined(separator: " \u{2014} ")
         case .error(let message):
             return message
         }
     }
 
+    /// Minutes and seconds with two digits each, as the system Now Playing module shows them.
     private func formatTime(_ time: TimeInterval) -> String {
         let seconds = max(0, Int(time.rounded(.down)))
-        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+        return String(format: "%02d:%02d", seconds / 60, seconds % 60)
     }
 }
 
 private struct FooterIconButton: View {
     let symbol: String
     let label: String
+    var isOn = false
     let action: () -> Void
 
     var body: some View {
@@ -287,15 +325,74 @@ private struct FooterIconButton: View {
                     .font(.system(size: 11.5, weight: .medium))
                 Text(label)
                     .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
             }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 8)
+            .fixedSize()
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 7)
             .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-            )
+            .footerChrome(isOn: isOn)
         }
         .buttonStyle(.plain)
+    }
+
+    /// On glass an "on" button is filled with the accent color, so its label is white
+    /// (blue on blue would be unreadable); the older light fill keeps an accent label.
+    private var foreground: Color {
+        guard isOn else { return .primary }
+        if #available(macOS 26.0, *) {
+            return .white
+        }
+        return .accentColor
+    }
+}
+
+private extension View {
+    /// On macOS 26 and later the content sits in a Liquid Glass panel, so it stays clear;
+    /// earlier systems get a frosted material inside the popover.
+    @ViewBuilder
+    func popoverBackground() -> some View {
+        if #available(macOS 26.0, *) {
+            self
+        } else {
+            self.background(.regularMaterial)
+        }
+    }
+
+    /// Clicking a button should not leave a keyboard focus ring around it.
+    @ViewBuilder
+    func noFocusRing() -> some View {
+        if #available(macOS 14.0, *) {
+            self.focusEffectDisabled()
+        } else {
+            self
+        }
+    }
+
+    /// The Now Playing card: a glass tile like a Control Center module where available.
+    @ViewBuilder
+    func cardChrome() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        if #available(macOS 26.0, *) {
+            self.glassEffect(.regular, in: shape)
+        } else {
+            self
+                .background(shape.fill(Color.primary.opacity(0.06)))
+                .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+        }
+    }
+
+    /// Footer buttons: interactive Liquid Glass where available, a light fill otherwise.
+    @ViewBuilder
+    func footerChrome(isOn: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        if #available(macOS 26.0, *) {
+            self.glassEffect(
+                isOn ? .regular.tint(Color.accentColor).interactive() : .regular.interactive(),
+                in: shape
+            )
+        } else {
+            self.background(shape.fill(isOn ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06)))
+        }
     }
 }
