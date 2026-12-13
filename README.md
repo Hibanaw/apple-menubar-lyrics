@@ -21,13 +21,16 @@ the built-in updater were removed.
 - Word-timed karaoke highlighting from Apple Music TTML, drawn at 60 fps between
   playback samples
 - Constant status item width while a track is loaded, sized for MacBooks and
-  notched displays; long lines scroll inside the item
+  notched displays or set by hand; long lines scroll inside the item
+- Lines change on time (with an adjustable lead) and can blur, fade or slide
+  into the next one
+- Apple Music–style word float, a soft sweep edge, and a swell (plus a glow on
+  dark menu bars) for held notes
+- Optional two-row display with the pronunciation above the lyric
 - Default lyric colors follow the menu bar's light or dark look; custom colors
   can be picked in Settings
 - Optional simulated word sweep for lyrics that only have line timing
 - Popover mini player: artwork, previous / play-pause / next, seek bar
-- Export the current lyrics as LRC (line- or word-timed), SRT, or plain text,
-  optionally with translations and transliterations
 - Automatic cache rescanning after track changes
 - No third-party packages, analytics, account-token extraction, update checks,
   or lyrics requests
@@ -179,8 +182,7 @@ Click the lyrics in the menu bar to open the popover:
 | Artwork | Open Music.app |
 | Previous / Play-Pause / Next, seek bar | Control playback in Music.app |
 | Refresh | Rescan Music.app's local lyrics cache |
-| Export | Save the current lyrics as LRC (line/word), SRT, or TXT, or copy them |
-| Settings | Language, export options, karaoke colors, word sweep, diagnostic log |
+| Settings | One page: width, line change, pronunciation, colors, word effects, language, diagnostic log |
 | Quit | Exit the app |
 
 ## Diagnostic Log
@@ -227,7 +229,6 @@ Sources/AppleMenubarLyrics/
   AppleMusicCacheLyricsProvider.swift   Cache index and track matching
   AppleTTMLParser.swift                 TTML line and word timing parser
   LyricsService.swift                   Apple-only lyrics service
-  LyricsExporter.swift                  LRC, SRT and plain-text export
   MenuBarController.swift               Status item, width and popover
   Models.swift                          Shared data models
   AppPreferences.swift                  UserDefaults preferences

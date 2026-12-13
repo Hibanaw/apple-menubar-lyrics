@@ -16,11 +16,13 @@
 
 - 原生 AppKit 菜单栏应用，不显示 Dock 图标
 - 使用 Apple Music TTML 实现词级卡拉 OK 高亮，在播放位置采样之间以 60 fps 平滑更新
-- 播放歌曲期间菜单栏项宽度保持不变，并按 MacBook 和刘海屏调整；长歌词在状态项内部滚动
+- 播放歌曲期间菜单栏项宽度保持不变，按 MacBook 和刘海屏自动调整或手动设置；长歌词在状态项内部滚动
+- 准时换句（可调提前量），换句可选模糊、淡入淡出或滑动效果
+- 类 Apple Music 的逐字浮起、柔和的高亮边缘，长音轻微放大（深色菜单栏下还会发光）
+- 可选双行显示，在歌词上方标注发音
 - 默认歌词颜色随菜单栏深浅自动切换，也可以在设置中自定义颜色
 - 歌词只有行级时间时，可选择模拟逐字推进
 - 弹出面板迷你播放器：专辑封面、上一首 / 播放暂停 / 下一首、进度条
-- 将当前歌词导出为 LRC（逐行/逐字）、SRT 或纯文本，可选包含翻译和音译
 - 切换歌曲后自动重新扫描歌词缓存
 - 无第三方依赖、无数据分析、不提取账户令牌、不检查更新，也不会主动请求歌词
 
@@ -163,8 +165,7 @@ open "/Applications/Apple Menubar Lyrics.app"
 | 专辑封面 | 打开 Music.app |
 | 上一首 / 播放暂停 / 下一首、进度条 | 控制 Music.app 播放 |
 | 刷新 | 重新扫描 Music.app 的本地歌词缓存 |
-| 导出 | 将当前歌词保存为 LRC（逐行/逐字）、SRT 或 TXT，或拷贝到剪贴板 |
-| 设置 | 语言、导出选项、卡拉 OK 颜色、逐字推进、诊断日志 |
+| 设置 | 单页：宽度、换句、发音、颜色、逐字效果、语言、诊断日志 |
 | 退出 | 退出应用 |
 
 ## 诊断日志
@@ -210,7 +211,6 @@ Sources/AppleMenubarLyrics/
   AppleMusicCacheLyricsProvider.swift   缓存索引和歌曲匹配
   AppleTTMLParser.swift                 TTML 行级和词级时间解析
   LyricsService.swift                   仅使用 Apple 数据的歌词服务
-  LyricsExporter.swift                  LRC、SRT 和纯文本导出
   MenuBarController.swift               状态项、宽度和弹出面板
   Models.swift                          公共数据模型
   AppPreferences.swift                  UserDefaults 设置
