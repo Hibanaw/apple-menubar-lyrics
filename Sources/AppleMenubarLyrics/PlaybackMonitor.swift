@@ -128,12 +128,15 @@ final class PlaybackMonitor {
                   let response = try? JSONDecoder().decode(HelperResponse.self, from: line) else {
                 continue
             }
+            let roundTrip = requestStartedAt.map { CACurrentMediaTime() - $0 } ?? 0
             requestStartedAt = nil
-            deliver(response)
+            deliver(response, roundTrip: roundTrip)
         }
     }
 
-    private func deliver(_ response: HelperResponse) {
+    /// - Parameter roundTrip: Time from sending the request to reading the reply. Music reports
+    ///   the position somewhere in between, so a playing track has moved on by about half of it.
+    private func deliver(_ response: HelperResponse, roundTrip: CFTimeInterval) {
         switch response.kind {
         case "track":
             guard let title = response.title,
@@ -142,6 +145,12 @@ final class PlaybackMonitor {
                   let duration = response.duration,
                   let position = response.position,
                   let state = response.state else { return }
+            let playerState = PlayerState(appleScriptValue: state)
+            var compensated = position
+            if playerState == .playing {
+                // Cap it: a cold helper start takes seconds, mostly before Music is asked.
+                compensated = min(duration, position + min(roundTrip, 0.5) / 2)
+            }
             onUpdate?(
                 .track(
                     TrackInfo(
@@ -149,8 +158,8 @@ final class PlaybackMonitor {
                         artist: artist,
                         album: album,
                         duration: duration,
-                        position: position,
-                        state: PlayerState(appleScriptValue: state)
+                        position: compensated,
+                        state: playerState
                     )
                 )
             )

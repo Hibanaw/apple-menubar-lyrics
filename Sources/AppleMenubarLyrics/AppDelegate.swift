@@ -21,6 +21,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastDisplayedLine: String?
     private var lastTrackKeyForUI: String?
     private var lastLoggedPlaybackState: String?
+    /// When the last complete track sample arrived.
+    private var lastTrackSampleAt = Date.distantPast
+
+    /// While Music switches tracks it can briefly answer with an error, a stopped player, or a
+    /// track without a title or duration yet. For this long after the last good sample such
+    /// answers are ignored, so the menu bar doesn't flash "Error" or "Stopped" (and change
+    /// width) and no lyrics lookup starts for a half-loaded track.
+    private static let trackSwitchGrace: TimeInterval = 2.5
+
+    private var isInTrackSwitchGrace: Bool {
+        latestTrack != nil && Date().timeIntervalSince(lastTrackSampleAt) < Self.trackSwitchGrace
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         logger.startSession()
@@ -65,12 +77,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSWorkspace.shared.open(url)
             }
         }
-        uiState.onExportLyrics = { [weak self] format in
-            self?.exportLyrics(format: format)
-        }
-        uiState.onCopyLyrics = { [weak self] in
-            self?.copyLyrics()
-        }
         uiState.onQuit = {
             NSApp.terminate(nil)
         }
@@ -108,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func handlePlaybackUpdate(_ result: PlaybackMonitor.Update) {
         switch result {
         case .failure(let error):
+            if isInTrackSwitchGrace { return }
             let message = error.localizedDescription
             let isNewError = lastLoggedPlaybackState != "error"
             logPlaybackState("error")
@@ -123,11 +130,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
         case .track(let track):
+            let isIncomplete = track.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || track.duration <= 0
+            if isIncomplete, isInTrackSwitchGrace { return }
             logPlaybackState("track available")
+            lastTrackSampleAt = Date()
             latestTrack = track
             handle(track: track)
 
         case .stopped:
+            if isInTrackSwitchGrace { return }
             logPlaybackState("playback stopped")
             latestTrack = nil
             currentTrackKey = nil
@@ -238,52 +250,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         uiState.apply(status: status)
         menuBar.apply(status: status)
-    }
-
-    // MARK: - Lyrics export
-
-    private func exportLyrics(format: LyricsExportFormat) {
-        guard format.isAvailable(for: currentLyrics) else { return }
-        let track = latestTrack
-        let text = LyricsExporter.export(
-            currentLyrics,
-            track: track,
-            format: format,
-            options: AppPreferences.lyricsExportOptions
-        )
-
-        let panel = NSSavePanel()
-        panel.title = L("导出歌词", "Export Lyrics")
-        panel.nameFieldStringValue = LyricsExporter.suggestedFilename(track: track, format: format)
-        panel.allowedContentTypes = [format.contentType]
-        panel.isExtensionHidden = false
-        panel.canCreateDirectories = true
-        NSApp.activate(ignoringOtherApps: true)
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            do {
-                try text.write(to: url, atomically: true, encoding: .utf8)
-                DiagnosticLogger.shared.info("Lyrics exported as \(format.fileExtension): \(url.path)")
-            } catch {
-                DiagnosticLogger.shared.warning("Lyrics export failed: \(error.localizedDescription)")
-                let alert = NSAlert(error: error)
-                alert.messageText = L("导出歌词失败", "Failed to Export Lyrics")
-                alert.runModal()
-            }
-        }
-    }
-
-    private func copyLyrics() {
-        guard LyricsExportFormat.plainText.isAvailable(for: currentLyrics) else { return }
-        let text = LyricsExporter.export(
-            currentLyrics,
-            track: latestTrack,
-            format: .plainText,
-            options: AppPreferences.lyricsExportOptions
-        )
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        DiagnosticLogger.shared.info("Lyrics copied to pasteboard")
     }
 }
