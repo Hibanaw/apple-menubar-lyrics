@@ -1,14 +1,37 @@
 import AppKit
 import Foundation
 
+/// How the menu bar moves from one lyric line to the next.
+enum MenuBarLineTransition: String, CaseIterable, Identifiable {
+    case none
+    case fade
+    case blur
+    case slide
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .none: return L("无", "None")
+        case .fade: return L("淡入淡出", "Fade")
+        case .blur: return L("模糊", "Blur")
+        case .slide: return L("滑动", "Slide")
+        }
+    }
+}
+
 enum AppPreferences {
     private enum Key {
         static let appLanguage = "app.language"
         static let menuBarActiveColor = "menuBarLyrics.activeColor"
         static let menuBarInactiveColor = "menuBarLyrics.inactiveColor"
         static let menuBarSimulateWordTiming = "menuBarLyrics.simulateWordTiming"
-        static let exportIncludeTranslation = "export.includeTranslation"
-        static let exportIncludeTransliteration = "export.includeTransliteration"
+        static let menuBarWidth = "menuBarLyrics.width"
+        static let menuBarTransition = "menuBarLyrics.transition"
+        static let menuBarLeadTime = "menuBarLyrics.leadTime"
+        static let menuBarShowPronunciation = "menuBarLyrics.showPronunciation"
+        static let menuBarWordFloat = "menuBarLyrics.wordFloat"
+        static let menuBarWordGlow = "menuBarLyrics.wordGlow"
     }
 
     // MARK: - General
@@ -57,23 +80,60 @@ enum AppPreferences {
         set { UserDefaults.standard.set(newValue, forKey: Key.menuBarSimulateWordTiming) }
     }
 
-    // MARK: - Export
+    static let menuBarLyricsWidthRange: ClosedRange<Double> = 120...480
 
-    static var exportIncludeTranslation: Bool {
-        get { defaultedBool(Key.exportIncludeTranslation, default: true) }
-        set { UserDefaults.standard.set(newValue, forKey: Key.exportIncludeTranslation) }
+    /// Fixed width of the status item while a track is loaded; `nil` picks one from the screen.
+    static var menuBarLyricsWidth: Double? {
+        get {
+            guard let value = UserDefaults.standard.object(forKey: Key.menuBarWidth) as? NSNumber else {
+                return nil
+            }
+            let width = value.doubleValue
+            guard width.isFinite else { return nil }
+            return min(menuBarLyricsWidthRange.upperBound, max(menuBarLyricsWidthRange.lowerBound, width))
+        }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(newValue, forKey: Key.menuBarWidth)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Key.menuBarWidth)
+            }
+        }
     }
 
-    static var exportIncludeTransliteration: Bool {
-        get { defaultedBool(Key.exportIncludeTransliteration, default: false) }
-        set { UserDefaults.standard.set(newValue, forKey: Key.exportIncludeTransliteration) }
+    static var menuBarLyricsTransition: MenuBarLineTransition {
+        get { enumValue(Key.menuBarTransition, default: .blur) }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: Key.menuBarTransition) }
     }
 
-    static var lyricsExportOptions: LyricsExportOptions {
-        LyricsExportOptions(
-            includeTranslation: exportIncludeTranslation,
-            includeTransliteration: exportIncludeTransliteration
-        )
+    static let menuBarLyricsLeadTimeRange: ClosedRange<Double> = 0...1
+
+    /// How many seconds before a line starts the bar switches to it.
+    static var menuBarLyricsLeadTime: Double {
+        get {
+            guard let value = UserDefaults.standard.object(forKey: Key.menuBarLeadTime) as? NSNumber,
+                  value.doubleValue.isFinite else { return 0.25 }
+            return min(menuBarLyricsLeadTimeRange.upperBound, max(menuBarLyricsLeadTimeRange.lowerBound, value.doubleValue))
+        }
+        set { UserDefaults.standard.set(newValue, forKey: Key.menuBarLeadTime) }
+    }
+
+    /// Show the pronunciation (transliteration) above the lyric when the song has one.
+    static var menuBarLyricsShowPronunciation: Bool {
+        get { defaultedBool(Key.menuBarShowPronunciation, default: false) }
+        set { UserDefaults.standard.set(newValue, forKey: Key.menuBarShowPronunciation) }
+    }
+
+    /// Words rise slightly as they are sung, as in Apple Music.
+    static var menuBarLyricsWordFloat: Bool {
+        get { defaultedBool(Key.menuBarWordFloat, default: true) }
+        set { UserDefaults.standard.set(newValue, forKey: Key.menuBarWordFloat) }
+    }
+
+    /// Long held words glow while they are sung.
+    static var menuBarLyricsWordGlow: Bool {
+        get { defaultedBool(Key.menuBarWordGlow, default: true) }
+        set { UserDefaults.standard.set(newValue, forKey: Key.menuBarWordGlow) }
     }
 
     // MARK: - Storage helpers

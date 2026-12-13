@@ -7,9 +7,15 @@ final class AppUIState: ObservableObject {
     // MARK: - Live playback & lyrics state
 
     @Published var status: AppStatus = .idle
-    @Published var currentTrack: TrackInfo?
+    @Published var currentTrack: TrackInfo? {
+        didSet { positionSampledAt = Date() }
+    }
+    /// When `currentTrack` (and its position) was last updated, to interpolate between samples.
+    private(set) var positionSampledAt = Date()
     @Published var currentLyrics: LyricsDocument?
     @Published var artworkImage: NSImage?
+    /// Bumped each time the popover opens, so its lyrics jump to the current line.
+    @Published var popoverOpenCount = 0
 
     // MARK: - Preferences
 
@@ -17,9 +23,14 @@ final class AppUIState: ObservableObject {
     @Published var menuBarActiveColor: Color = Color(nsColor: AppPreferences.menuBarLyricsActiveColor)
     @Published var menuBarInactiveColor: Color = Color(nsColor: AppPreferences.menuBarLyricsInactiveColor)
     @Published var menuBarSimulateWordTiming: Bool = AppPreferences.menuBarLyricsSimulateWordTiming
+    @Published var menuBarAutoWidth: Bool = AppPreferences.menuBarLyricsWidth == nil
+    @Published var menuBarWidth: Double = AppPreferences.menuBarLyricsWidth ?? 200
+    @Published var menuBarTransition: MenuBarLineTransition = AppPreferences.menuBarLyricsTransition
+    @Published var menuBarLeadTime: Double = AppPreferences.menuBarLyricsLeadTime
+    @Published var menuBarShowPronunciation: Bool = AppPreferences.menuBarLyricsShowPronunciation
+    @Published var menuBarWordFloat: Bool = AppPreferences.menuBarLyricsWordFloat
+    @Published var menuBarWordGlow: Bool = AppPreferences.menuBarLyricsWordGlow
 
-    @Published var exportIncludeTranslation: Bool = AppPreferences.exportIncludeTranslation
-    @Published var exportIncludeTransliteration: Bool = AppPreferences.exportIncludeTransliteration
 
     // MARK: - Callbacks to AppDelegate / Controllers
 
@@ -32,8 +43,6 @@ final class AppUIState: ObservableObject {
     var onSeek: ((TimeInterval) -> Void)?
     var onOpenMusic: (() -> Void)?
     var onRefreshLyrics: (() -> Void)?
-    var onExportLyrics: ((LyricsExportFormat) -> Void)?
-    var onCopyLyrics: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onOpenAutomationSettings: (() -> Void)?
     var onQuit: (() -> Void)?
@@ -140,13 +149,46 @@ final class AppUIState: ObservableObject {
         onMenuBarStyleChanged?()
     }
 
-    func setExportIncludeTranslation(_ enabled: Bool) {
-        exportIncludeTranslation = enabled
-        AppPreferences.exportIncludeTranslation = enabled
+    func setMenuBarAutoWidth(_ enabled: Bool) {
+        menuBarAutoWidth = enabled
+        AppPreferences.menuBarLyricsWidth = enabled ? nil : menuBarWidth
+        onMenuBarStyleChanged?()
     }
 
-    func setExportIncludeTransliteration(_ enabled: Bool) {
-        exportIncludeTransliteration = enabled
-        AppPreferences.exportIncludeTransliteration = enabled
+    func setMenuBarWidth(_ width: Double) {
+        menuBarWidth = width
+        menuBarAutoWidth = false
+        AppPreferences.menuBarLyricsWidth = width
+        onMenuBarStyleChanged?()
+    }
+
+    func setMenuBarTransition(_ transition: MenuBarLineTransition) {
+        menuBarTransition = transition
+        AppPreferences.menuBarLyricsTransition = transition
+        onMenuBarStyleChanged?()
+    }
+
+    func setMenuBarLeadTime(_ seconds: Double) {
+        menuBarLeadTime = seconds
+        AppPreferences.menuBarLyricsLeadTime = seconds
+        onMenuBarStyleChanged?()
+    }
+
+    func setMenuBarShowPronunciation(_ enabled: Bool) {
+        menuBarShowPronunciation = enabled
+        AppPreferences.menuBarLyricsShowPronunciation = enabled
+        onMenuBarStyleChanged?()
+    }
+
+    func setMenuBarWordFloat(_ enabled: Bool) {
+        menuBarWordFloat = enabled
+        AppPreferences.menuBarLyricsWordFloat = enabled
+        onMenuBarStyleChanged?()
+    }
+
+    func setMenuBarWordGlow(_ enabled: Bool) {
+        menuBarWordGlow = enabled
+        AppPreferences.menuBarLyricsWordGlow = enabled
+        onMenuBarStyleChanged?()
     }
 }
