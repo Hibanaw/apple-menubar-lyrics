@@ -9,35 +9,10 @@ import QuartzCore
 /// and picks the current line itself on every frame, so a line change does not wait for the
 /// next sample. With pronunciation enabled it draws two rows: the reading above the lyric.
 final class KaraokeStatusTitleView: NSView {
-    private struct TimedGlyph {
-        let start: TimeInterval
-        let end: TimeInterval
-        let offset: CGFloat
-        let width: CGFloat
-    }
-
-    private struct Segment {
-        let range: NSRange
-        let start: TimeInterval
-        let end: TimeInterval
-        let offset: CGFloat
-        let width: CGFloat
-        let glyphs: [TimedGlyph]
-    }
-
-    /// One laid-out row of text: the lyric itself or its pronunciation.
-    private struct PreparedRow {
-        let text: String
-        let font: NSFont
-        let width: CGFloat
-        let layout: CTLine
-        let segments: [Segment]
-        let prefixWidth: CGFloat
-        /// Draw the whole row in the highlight color without a sweep (song title placeholder).
-        let isPlain: Bool
-
-        var height: CGFloat { ceil(font.ascender - font.descender) }
-    }
+    private typealias PreparedRow = KaraokeRow
+    private typealias Segment = KaraokeSegment
+    private typealias RowColors = KaraokeColors
+    private typealias RowLayers = KaraokeRowLayers
 
     /// What a prepared line was built from; a different key needs a new layout.
     private struct LineKey: Equatable {
@@ -96,7 +71,8 @@ final class KaraokeStatusTitleView: NSView {
     private var basePosition: TimeInterval = 0
     private var sampledAt: CFTimeInterval = 0
     private var isPlaying = false
-    private var displayTimer: Timer?
+    private var displayTimer: FrameTicker?
+    private var lastFrameTime: CFTimeInterval = 0
     /// Holds the layers of the lines; clips them to the item.
     private let contentLayer = CALayer()
     private var currentLayers: LineLayers?
@@ -369,8 +345,11 @@ final class KaraokeStatusTitleView: NSView {
     }
 
     /// Applies the state at the current (interpolated) position to the layers.
-    private func renderFrame() {
-        let now = CACurrentMediaTime()
+    /// - Parameter time: When the frame will be shown; by default now, but never before the
+    ///   last frame (frames are rendered ahead of time, and going back would step the sweep back).
+    private func renderFrame(at time: CFTimeInterval? = nil) {
+        let now = max(time ?? CACurrentMediaTime(), lastFrameTime)
+        lastFrameTime = now
         refreshLine(at: now)
         let position = interpolatedPosition(at: now)
 
@@ -457,114 +436,24 @@ final class KaraokeStatusTitleView: NSView {
         return layers
     }
 
-    private struct RowColors: Equatable {
-        let active: CGColor
-        let inactive: CGColor
-        let glows: Bool
-    }
-
     /// The colors resolved against the menu bar's appearance, not the app's.
     private func resolvedColors() -> RowColors {
-        var colors = RowColors(active: activeColor.cgColor, inactive: inactiveColor.cgColor, glows: false)
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            colors = RowColors(
-                active: activeColor.cgColor,
-                inactive: inactiveColor.cgColor,
-                // A glow only reads as light on a dark bar; on a light bar it would look like a smudge.
-                glows: Self.isLight(activeColor)
-            )
-        }
-        return colors
+        KaraokeColors.resolve(active: activeColor, inactive: inactiveColor, in: effectiveAppearance)
     }
 
     private func makeRowLayers(_ row: PreparedRow, top: CGFloat, colors: RowColors, scale: CGFloat) -> RowLayers {
         let shouldSweep = hasWordTiming || simulateWordTiming
-        let hasGlyphTiming = row.segments.contains { !$0.glyphs.isEmpty }
-        // Like Apple Music, each word starts a little low and rises as it is sung. The row stays
-        // centered: waiting words sit half the lift below the rest position, sung ones half above.
-        let sweeps = !row.isPlain && shouldSweep && hasGlyphTiming
-        let lift = sweeps && wordFloat ? max(0.8, row.font.pointSize * 0.1) : 0
-        // Room above and below the text for the lift and the swell.
-        let padding = ceil(lift) + 3
-        let rowLayers = RowLayers(top: top, width: row.width, height: row.height)
-
-        func add(_ word: WordLayers) {
-            rowLayers.layer.addSublayer(word.layer)
-            rowLayers.words.append(word)
-        }
-
-        guard sweeps else {
-            // Song title, or a line without timing: one static piece.
-            let color = row.isPlain || !shouldSweep ? colors.active : colors.inactive
-            add(WordLayers(
-                row: row, x: 0, width: row.width, padding: padding, scale: scale,
-                colors: RowColors(active: color, inactive: color, glows: false),
-                timing: .fixed(fraction: 1, floated: 0.5), lift: 0
-            ))
-            return rowLayers
-        }
-
-        if row.prefixWidth > 0 {
-            add(WordLayers(
-                row: row, x: 0, width: row.prefixWidth, padding: padding, scale: scale,
-                colors: colors, timing: .fixed(fraction: 1, floated: 1), lift: lift
-            ))
-        }
-        for segment in row.segments where segment.width > 0 {
-            let glyphCount = max(1, segment.glyphs.count)
-            // About half a glyph, like the per-glyph edge of Apple Music.
-            let feather = min(segment.width / CGFloat(glyphCount) * 0.6, 8)
-            let duration = segment.end - segment.start
-            add(WordLayers(
-                row: row, x: segment.offset, width: segment.width, padding: padding, scale: scale,
-                colors: colors,
-                timing: .sung(
-                    start: segment.start,
-                    end: segment.end,
-                    feather: feather,
-                    canEmphasize: duration >= 1 && segment.range.length <= 8
-                ),
-                lift: lift
-            ))
-        }
-        return rowLayers
-    }
-
-    private static func isLight(_ color: NSColor) -> Bool {
-        guard let rgb = NSColor(cgColor: color.cgColor)?.usingColorSpace(.sRGB) else { return false }
-        return 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent > 0.6
-    }
-
-    /// Renders the part of `row` between `x` and `x + width` (plus `padding` above and below)
-    /// in one color, at the screen's scale.
-    private static func image(
-        of row: PreparedRow,
-        x: CGFloat,
-        width: CGFloat,
-        padding: CGFloat,
-        color: CGColor,
-        scale: CGFloat
-    ) -> CGImage? {
-        let height = row.height + padding * 2
-        let pixelWidth = Int(ceil(width * scale))
-        let pixelHeight = Int(ceil(height * scale))
-        guard pixelWidth > 0, pixelHeight > 0,
-              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                data: nil,
-                width: pixelWidth,
-                height: pixelHeight,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              ) else { return nil }
-        context.scaleBy(x: scale, y: scale)
-        context.setFillColor(color)
-        // Unflipped bitmap: the baseline sits the ascender (and padding) below the top.
-        context.textPosition = CGPoint(x: -x, y: padding + row.height - row.font.ascender)
-        CTLineDraw(row.layout, context)
-        return context.makeImage()
+        // Song title, or a line without timing: one static piece.
+        let staticColor = row.isPlain || !shouldSweep ? colors.active : colors.inactive
+        return KaraokeRowLayers.make(
+            row: row,
+            top: top,
+            colors: colors,
+            scale: scale,
+            sweeps: !row.isPlain && shouldSweep,
+            float: wordFloat,
+            staticPiece: .init(color: staticColor, fraction: 1)
+        )
     }
 
     private func effect(_ style: MenuBarLineTransition, progress: CGFloat, incoming: Bool) -> Effect {
@@ -601,146 +490,6 @@ final class KaraokeStatusTitleView: NSView {
     private final class LineLayers {
         let container = CALayer()
         var rows: [RowLayers] = []
-    }
-
-    /// One row of a line, moved sideways as a whole to scroll long lines.
-    private final class RowLayers {
-        let layer = CALayer()
-        var words: [WordLayers] = []
-        private var shownX: CGFloat = .nan
-
-        init(top: CGFloat, width: CGFloat, height: CGFloat) {
-            layer.frame = CGRect(x: 0, y: top, width: width, height: height)
-        }
-
-        func setOriginX(_ x: CGFloat, scale: CGFloat) {
-            // Whole device pixels keep the text crisp.
-            let snapped = (x * scale).rounded() / scale
-            guard snapped != shownX else { return }
-            shownX = snapped
-            layer.frame.origin.x = snapped
-        }
-    }
-
-    /// One word (or a fixed piece such as the "⏸ " prefix): the dim text, the bright text over
-    /// it revealed by a soft-edged mask, and a transform for the lift and swell.
-    private final class WordLayers {
-        enum Timing {
-            case fixed(fraction: CGFloat, floated: CGFloat)
-            case sung(start: TimeInterval, end: TimeInterval, feather: CGFloat, canEmphasize: Bool)
-        }
-
-        /// How far the glow may spread sideways past the word.
-        private static let glowMargin: CGFloat = 8
-
-        let layer = CALayer()
-        private let dim = CALayer()
-        private let bright = CALayer()
-        private let mask = CAGradientLayer()
-        private let timing: Timing
-        private let lift: CGFloat
-        private let width: CGFloat
-        private let glows: Bool
-
-        private var shownFraction: CGFloat = -1
-        private var shownLift: CGFloat = .nan
-        private var shownEmphasis: CGFloat = -1
-
-        init(
-            row: PreparedRow,
-            x: CGFloat,
-            width: CGFloat,
-            padding: CGFloat,
-            scale: CGFloat,
-            colors: RowColors,
-            timing: Timing,
-            lift: CGFloat
-        ) {
-            self.timing = timing
-            self.lift = lift
-            self.width = width
-            self.glows = colors.glows
-            let height = row.height + padding * 2
-            layer.frame = CGRect(x: x, y: -padding, width: width, height: height)
-
-            for (sublayer, color) in [(dim, colors.inactive), (bright, colors.active)] {
-                sublayer.frame = layer.bounds
-                sublayer.contentsScale = scale
-                sublayer.contents = KaraokeStatusTitleView.image(
-                    of: row, x: x, width: width, padding: padding, color: color, scale: scale
-                )
-                layer.addSublayer(sublayer)
-            }
-            bright.shadowColor = colors.active
-            bright.shadowOffset = .zero
-            bright.shadowRadius = 3
-            bright.shadowOpacity = 0
-
-            mask.frame = CGRect(
-                x: -Self.glowMargin, y: 0,
-                width: width + Self.glowMargin * 2, height: height
-            )
-            mask.colors = [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)]
-        }
-
-        func update(position: TimeInterval, glowEnabled: Bool) {
-            var fraction: CGFloat
-            var floated: CGFloat
-            var emphasis: CGFloat = 0
-            var feather: CGFloat = 0
-            switch timing {
-            case .fixed(let fixedFraction, let fixedFloated):
-                fraction = fixedFraction
-                floated = fixedFloated
-            case .sung(let start, let end, let edge, let canEmphasize):
-                feather = edge
-                let duration = end - start
-                fraction = CGFloat(min(1, max(0, (position - start) / max(0.01, duration))))
-                // The whole word floats together, over its sung time (at least 0.4 s), easing out.
-                let progress = min(1, max(0, (position - start) / max(0.4, duration)))
-                floated = CGFloat(1 - pow(1 - progress, 3))
-                // Long held words are emphasized while they are sung, peaking halfway.
-                if glowEnabled, canEmphasize, position > start, position < end + 0.3 {
-                    let t = min(1, max(0, (position - start) / (duration + 0.3)))
-                    emphasis = CGFloat(sin(.pi * t)) * CGFloat(min(1, (duration - 0.8) / 1.2))
-                }
-            }
-
-            let liftNow = lift * (0.5 - floated)
-            if abs(liftNow - shownLift) > 0.005 || abs(emphasis - shownEmphasis) > 0.001 || shownLift.isNaN {
-                var transform = CATransform3DMakeTranslation(0, liftNow, 0)
-                if emphasis > 0.001 {
-                    let swell = 1 + 0.07 * emphasis
-                    transform = CATransform3DScale(transform, swell, swell, 1)
-                }
-                layer.transform = transform
-                shownLift = liftNow
-            }
-
-            if abs(emphasis - shownEmphasis) > 0.001 {
-                let glow = glows ? emphasis : 0
-                bright.shadowOpacity = Float(0.85 * glow)
-                bright.shadowRadius = 3 * max(glow, 0.01)
-                shownEmphasis = emphasis
-            }
-
-            guard abs(fraction - shownFraction) > 0.0005 else { return }
-            shownFraction = fraction
-            dim.isHidden = fraction >= 1
-            bright.isHidden = fraction <= 0
-            if fraction > 0, fraction < 1 {
-                if bright.mask == nil {
-                    bright.mask = mask
-                }
-                // The edge fades over part of the word; it enters from the left and leaves at the right.
-                let edge = (width + feather) * fraction
-                let maskWidth = width + Self.glowMargin * 2
-                mask.startPoint = CGPoint(x: (edge - feather + Self.glowMargin) / maskWidth, y: 0.5)
-                mask.endPoint = CGPoint(x: (edge + Self.glowMargin) / maskWidth, y: 0.5)
-            } else if bright.mask != nil {
-                bright.mask = nil
-            }
-        }
     }
 
     // MARK: - Horizontal scrolling
@@ -807,7 +556,7 @@ final class KaraokeStatusTitleView: NSView {
     private func prepare(_ key: LineKey) -> PreparedLine {
         let prefix = key.paused ? "⏸ " : ""
         guard let line = key.line else {
-            let main = prepareRow(
+            let main = KaraokeRow.make(
                 words: [],
                 fallbackText: key.placeholder,
                 prefix: prefix,
@@ -821,7 +570,7 @@ final class KaraokeStatusTitleView: NSView {
         let fonts = key.twoRows
             ? Self.twoRowFonts(height: key.height)
             : (main: Self.singleRowFont, annotation: nil)
-        let main = prepareRow(
+        let main = KaraokeRow.make(
             words: line.words,
             fallbackText: line.text,
             prefix: prefix,
@@ -833,7 +582,7 @@ final class KaraokeStatusTitleView: NSView {
         if let annotationFont = fonts.annotation,
            let reading = line.transliteration?.trimmingCharacters(in: .whitespacesAndNewlines),
            !reading.isEmpty {
-            annotation = prepareRow(
+            annotation = KaraokeRow.make(
                 words: Self.pronunciationWords(for: line),
                 fallbackText: reading,
                 prefix: "",
@@ -890,159 +639,13 @@ final class KaraokeStatusTitleView: NSView {
         }
     }
 
-    private func prepareRow(
-        words: [LyricWord],
-        fallbackText: String,
-        prefix: String,
-        font: NSFont,
-        limit: Int,
-        isPlain: Bool
-    ) -> PreparedRow {
-        let result = NSMutableString(string: prefix)
-        var rebuilt: [Segment] = []
-        var remaining = max(1, limit - prefix.count)
-        var truncated = false
-
-        for word in words {
-            guard remaining > 0 else {
-                truncated = true
-                break
-            }
-            let characters = Array(word.text)
-            let take = min(remaining, characters.count)
-            let text = String(characters.prefix(take))
-            let location = result.length
-            result.append(text)
-            let consumedFraction = characters.isEmpty ? 1 : Double(take) / Double(characters.count)
-            rebuilt.append(
-                Segment(
-                    range: NSRange(location: location, length: (text as NSString).length),
-                    start: word.start,
-                    end: word.start + (word.end - word.start) * consumedFraction,
-                    offset: 0,
-                    width: 0,
-                    glyphs: []
-                )
-            )
-            remaining -= take
-            if take < characters.count {
-                truncated = true
-                break
-            }
-        }
-
-        if words.isEmpty {
-            let characters = Array(fallbackText)
-            let take = min(remaining, characters.count)
-            result.append(String(characters.prefix(take)))
-            truncated = take < characters.count
-        }
-        if truncated, result.length > 0 {
-            let lastRange = result.rangeOfComposedCharacterSequence(at: result.length - 1)
-            result.replaceCharacters(in: lastRange, with: "…")
-            rebuilt = rebuilt.compactMap { segment in
-                guard NSMaxRange(segment.range) <= result.length else { return nil }
-                return segment
-            }
-        }
-
-        let displayText = result as String
-        let metrics = NSAttributedString(
-            string: displayText,
-            attributes: [.font: font]
-        )
-        let segments = rebuilt.map { segment in
-            let prefixRange = NSRange(location: 0, length: segment.range.location)
-            let offset = metrics.attributedSubstring(from: prefixRange).size().width
-            let width = metrics.attributedSubstring(from: segment.range).size().width
-            return Segment(
-                range: segment.range,
-                start: segment.start,
-                end: segment.end,
-                offset: offset,
-                width: width,
-                glyphs: timedGlyphs(
-                    in: segment.range,
-                    text: displayText,
-                    metrics: metrics,
-                    start: segment.start,
-                    end: segment.end,
-                    totalWidth: width
-                )
-            )
-        }
-        let prefixLength = (prefix as NSString).length
-        let prefixWidth = prefixLength > 0
-            ? metrics.attributedSubstring(
-                from: NSRange(location: 0, length: prefixLength)
-            ).size().width
-            : 0
-        // Foreground color comes from the context so each pass can pick its own color.
-        let attributed = NSAttributedString(
-            string: displayText,
-            attributes: [
-                .font: font,
-                NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
-            ]
-        )
-        return PreparedRow(
-            text: displayText,
-            font: font,
-            width: metrics.size().width,
-            layout: CTLineCreateWithAttributedString(attributed),
-            segments: segments,
-            prefixWidth: prefixWidth,
-            isPlain: isPlain
-        )
-    }
-
-    private func timedGlyphs(
-        in range: NSRange,
-        text: String,
-        metrics: NSAttributedString,
-        start: TimeInterval,
-        end: TimeInterval,
-        totalWidth: CGFloat
-    ) -> [TimedGlyph] {
-        guard totalWidth > 0,
-              let stringRange = Range(range, in: text) else { return [] }
-
-        var ranges: [NSRange] = []
-        text.enumerateSubstrings(
-            in: stringRange,
-            options: .byComposedCharacterSequences
-        ) { _, substringRange, _, _ in
-            ranges.append(NSRange(substringRange, in: text))
-        }
-
-        let duration = max(0.01, end - start)
-        var consumedWidth: CGFloat = 0
-        return ranges.compactMap { glyphRange in
-            let width = metrics.attributedSubstring(from: glyphRange).size().width
-            guard width > 0 else { return nil }
-            let prefixRange = NSRange(location: 0, length: glyphRange.location)
-            let offset = metrics.attributedSubstring(from: prefixRange).size().width
-            let glyphStart = start + duration * TimeInterval(consumedWidth / totalWidth)
-            consumedWidth += width
-            let glyphEnd = start + duration * TimeInterval(consumedWidth / totalWidth)
-            return TimedGlyph(
-                start: glyphStart,
-                end: glyphEnd,
-                offset: offset,
-                width: width
-            )
-        }
-    }
-
     // MARK: - Timing
 
     private func activateTimer() {
         guard displayTimer == nil, isPlaying || transition != nil else { return }
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            self?.renderFrame()
+        displayTimer = FrameTicker(view: self) { [weak self] time in
+            self?.renderFrame(at: time)
         }
-        displayTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func stopTimer() {
