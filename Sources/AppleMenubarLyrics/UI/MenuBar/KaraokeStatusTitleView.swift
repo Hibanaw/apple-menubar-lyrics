@@ -62,9 +62,8 @@ final class KaraokeStatusTitleView: NSView {
     }
 
     private struct Transition {
-        let outgoing: PreparedLine
-        /// Horizontal origins of the outgoing rows, frozen when the change started.
-        let originsX: [CGFloat]
+        /// Layers of the outgoing line, which stay where they were when the change started.
+        let layers: LineLayers
         let startedAt: CFTimeInterval
         let style: MenuBarLineTransition
     }
@@ -98,6 +97,12 @@ final class KaraokeStatusTitleView: NSView {
     private var sampledAt: CFTimeInterval = 0
     private var isPlaying = false
     private var displayTimer: Timer?
+    /// Holds the layers of the lines; clips them to the item.
+    private let contentLayer = CALayer()
+    private var currentLayers: LineLayers?
+    /// Colors the line's layers were made with.
+    private var layerColors: RowColors?
+    private var appearanceCheckPending = false
 
     private var activeColor = AppPreferences.menuBarLyricsActiveColor
     private var inactiveColor = AppPreferences.menuBarLyricsInactiveColor
@@ -108,9 +113,17 @@ final class KaraokeStatusTitleView: NSView {
     private var wordFloat = AppPreferences.menuBarLyricsWordFloat
     private var wordGlow = AppPreferences.menuBarLyricsWordGlow
 
-    private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
-
     override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        installContentLayer()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        installContentLayer()
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         nil
@@ -152,7 +165,8 @@ final class KaraokeStatusTitleView: NSView {
             stopTimer()
         }
         if changed || displayTimer == nil {
-            needsDisplay = true
+            // Paused (no frames running), or a new line: show the state now.
+            renderFrame()
         }
         return current?.text ?? ""
     }
@@ -162,7 +176,13 @@ final class KaraokeStatusTitleView: NSView {
         lyrics = nil
         current = nil
         nextPrepared = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        transition?.layers.container.removeFromSuperlayer()
+        currentLayers?.container.removeFromSuperlayer()
+        CATransaction.commit()
         transition = nil
+        currentLayers = nil
         renderedOriginsX = [nil, nil]
     }
 
@@ -178,14 +198,24 @@ final class KaraokeStatusTitleView: NSView {
         wordGlow = AppPreferences.menuBarLyricsWordGlow
         nextPrepared = nil
         refreshLine(at: CACurrentMediaTime())
-        needsDisplay = true
+        rebuildLayers()
     }
 
     // The menu bar switches between light and dark with the wallpaper, independent of the
-    // app's appearance. Redraw so the default colors re-resolve even while paused (no timer).
+    // app's appearance, so the colors are re-resolved. AppKit also swaps the appearance back and
+    // forth while it snapshots the item for its replicas; checking once those settle keeps that
+    // from rebuilding the layers (and cutting a line change short) for nothing.
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
+        guard !appearanceCheckPending else { return }
+        appearanceCheckPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.appearanceCheckPending = false
+            if self.currentLayers != nil, self.resolvedColors() != self.layerColors {
+                self.rebuildLayers()
+            }
+        }
     }
 
     // MARK: - Line selection
@@ -239,28 +269,29 @@ final class KaraokeStatusTitleView: NSView {
         }
         self.nextPrepared = nil
 
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // A change that is still running ends at once.
+        transition?.layers.container.removeFromSuperlayer()
+        transition = nil
         if current?.key.showsSameContent(as: newKey) != true {
-            if let current, !current.text.isEmpty, let style = effectiveTransitionStyle {
-                let position = interpolatedPosition(at: now)
-                transition = Transition(
-                    outgoing: current,
-                    originsX: [
-                        renderedOriginsX[0] ?? targetOriginX(for: current.main, position: position),
-                        renderedOriginsX[1] ?? current.annotation.map {
-                            targetOriginX(for: $0, position: position)
-                        } ?? 0
-                    ],
-                    startedAt: now,
-                    style: style
-                )
+            if let current, !current.text.isEmpty, let style = effectiveTransitionStyle,
+               let outgoing = currentLayers {
+                transition = Transition(layers: outgoing, startedAt: now, style: style)
                 activateTimer()
             } else {
-                transition = nil
+                currentLayers?.container.removeFromSuperlayer()
             }
             renderedOriginsX = [nil, nil]
             lastDrawTime = now
+        } else {
+            currentLayers?.container.removeFromSuperlayer()
         }
         current = prepared
+        currentLayers = makeLayers(for: prepared)
+        CATransaction.commit()
+        // Refreshes the status item's replicas (its copy in the menu bar's overflow menu).
+        needsDisplay = true
         prepareUpcomingLine(after: index)
         return true
     }
@@ -284,38 +315,256 @@ final class KaraokeStatusTitleView: NSView {
         }
     }
 
-    // MARK: - Drawing
+    // MARK: - Layers
 
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
+    /// The lyrics are drawn as layers: each line's text is rendered to images once, and every
+    /// frame only moves layer properties (sweep mask, lift, scale, glow, transition), which the
+    /// window server composites on the GPU. Redrawing the view each frame instead costs several
+    /// times more CPU, as AppKit also re-renders the whole status item for its replicas.
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        // Nothing to draw: the content is in sublayers. A display request still refreshes the
+        // replicas of the status item (the menu bar's overflow menu), from the layer tree.
+    }
+
+    override func layout() {
+        super.layout()
+        if contentLayer.frame != bounds {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            contentLayer.frame = bounds
+            CATransaction.commit()
+            if displayTimer == nil {
+                renderFrame()
+            }
+        }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        rebuildLayers()
+    }
+
+    private func installContentLayer() {
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        // Lets the blur transition use a Core Image filter on the line's layer.
+        layerUsesCoreImageFilters = true
+        contentLayer.frame = bounds
+        contentLayer.masksToBounds = true
+        layer?.addSublayer(contentLayer)
+    }
+
+    /// Recreates the layers of the shown line, after its colors, scale or appearance changed.
+    /// A line change in progress carries on with the outgoing line as it was.
+    private func rebuildLayers() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        currentLayers?.container.removeFromSuperlayer()
+        currentLayers = current.map { makeLayers(for: $0) }
+        CATransaction.commit()
+        renderFrame()
+        needsDisplay = true
+    }
+
+    /// Applies the state at the current (interpolated) position to the layers.
+    private func renderFrame() {
         let now = CACurrentMediaTime()
         refreshLine(at: now)
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
         let position = interpolatedPosition(at: now)
 
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         var currentEffect = Effect.identity
         if let transition {
             let linear = min(1, max(0, (now - transition.startedAt) / Self.transitionDuration))
             let progress = CGFloat(linear * linear * (3 - 2 * linear))
-            render(
-                transition.outgoing,
-                originsX: transition.originsX,
-                position: position,
-                effect: effect(transition.style, progress: progress, incoming: false),
-                in: context
-            )
+            for row in transition.layers.rows {
+                for word in row.words {
+                    word.update(position: position, glowEnabled: wordGlow)
+                }
+            }
+            apply(effect(transition.style, progress: progress, incoming: false), to: transition.layers)
             currentEffect = effect(transition.style, progress: progress, incoming: true)
             if linear >= 1 {
+                transition.layers.container.removeFromSuperlayer()
                 self.transition = nil
+                currentEffect = .identity
                 if !isPlaying {
                     stopTimer()
                 }
             }
         }
+        if let current, let layers = currentLayers {
+            let originsX = smoothedOriginsX(for: current, position: position, at: now)
+            for (index, row) in layers.rows.enumerated() {
+                row.setOriginX(originsX[min(index, originsX.count - 1)], scale: backingScale)
+                for word in row.words {
+                    word.update(position: position, glowEnabled: wordGlow)
+                }
+            }
+            apply(currentEffect, to: layers)
+        }
+        CATransaction.commit()
+    }
 
-        guard let current, !current.text.isEmpty else { return }
-        let originsX = smoothedOriginsX(for: current, position: position, at: now)
-        render(current, originsX: originsX, position: position, effect: currentEffect, in: context)
+    private func apply(_ effect: Effect, to layers: LineLayers) {
+        let container = layers.container
+        let opacity = Float(effect.alpha)
+        if container.opacity != opacity {
+            container.opacity = opacity
+        }
+        let origin = CGPoint(x: 0, y: effect.offsetY)
+        if container.frame.origin != origin {
+            container.frame = CGRect(origin: origin, size: bounds.size)
+        }
+        if effect.blurRadius > 0.05 {
+            if container.filters == nil, let blur = CIFilter(name: "CIGaussianBlur") {
+                blur.name = "blur"
+                container.filters = [blur]
+            }
+            container.setValue(effect.blurRadius, forKeyPath: "filters.blur.inputRadius")
+        } else if container.filters != nil {
+            container.filters = nil
+        }
+    }
+
+    private var backingScale: CGFloat {
+        window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    }
+
+    // MARK: - Building layers
+
+    private func makeLayers(for line: PreparedLine) -> LineLayers {
+        let layers = LineLayers()
+        layers.container.frame = bounds
+        let tops = rowTops(for: line)
+        let scale = backingScale
+        let colors = resolvedColors()
+        layerColors = colors
+
+        var rows = [(line.main, tops.main)]
+        if let annotation = line.annotation, let top = tops.annotation {
+            rows.append((annotation, top))
+        }
+        for (row, top) in rows {
+            let rowLayers = makeRowLayers(row, top: top, colors: colors, scale: scale)
+            layers.container.addSublayer(rowLayers.layer)
+            layers.rows.append(rowLayers)
+        }
+        contentLayer.addSublayer(layers.container)
+        return layers
+    }
+
+    private struct RowColors: Equatable {
+        let active: CGColor
+        let inactive: CGColor
+        let glows: Bool
+    }
+
+    /// The colors resolved against the menu bar's appearance, not the app's.
+    private func resolvedColors() -> RowColors {
+        var colors = RowColors(active: activeColor.cgColor, inactive: inactiveColor.cgColor, glows: false)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            colors = RowColors(
+                active: activeColor.cgColor,
+                inactive: inactiveColor.cgColor,
+                // A glow only reads as light on a dark bar; on a light bar it would look like a smudge.
+                glows: Self.isLight(activeColor)
+            )
+        }
+        return colors
+    }
+
+    private func makeRowLayers(_ row: PreparedRow, top: CGFloat, colors: RowColors, scale: CGFloat) -> RowLayers {
+        let shouldSweep = hasWordTiming || simulateWordTiming
+        let hasGlyphTiming = row.segments.contains { !$0.glyphs.isEmpty }
+        // Like Apple Music, each word starts a little low and rises as it is sung. The row stays
+        // centered: waiting words sit half the lift below the rest position, sung ones half above.
+        let sweeps = !row.isPlain && shouldSweep && hasGlyphTiming
+        let lift = sweeps && wordFloat ? max(0.8, row.font.pointSize * 0.1) : 0
+        // Room above and below the text for the lift and the swell.
+        let padding = ceil(lift) + 3
+        let rowLayers = RowLayers(top: top, width: row.width, height: row.height)
+
+        func add(_ word: WordLayers) {
+            rowLayers.layer.addSublayer(word.layer)
+            rowLayers.words.append(word)
+        }
+
+        guard sweeps else {
+            // Song title, or a line without timing: one static piece.
+            let color = row.isPlain || !shouldSweep ? colors.active : colors.inactive
+            add(WordLayers(
+                row: row, x: 0, width: row.width, padding: padding, scale: scale,
+                colors: RowColors(active: color, inactive: color, glows: false),
+                timing: .fixed(fraction: 1, floated: 0.5), lift: 0
+            ))
+            return rowLayers
+        }
+
+        if row.prefixWidth > 0 {
+            add(WordLayers(
+                row: row, x: 0, width: row.prefixWidth, padding: padding, scale: scale,
+                colors: colors, timing: .fixed(fraction: 1, floated: 1), lift: lift
+            ))
+        }
+        for segment in row.segments where segment.width > 0 {
+            let glyphCount = max(1, segment.glyphs.count)
+            // About half a glyph, like the per-glyph edge of Apple Music.
+            let feather = min(segment.width / CGFloat(glyphCount) * 0.6, 8)
+            let duration = segment.end - segment.start
+            add(WordLayers(
+                row: row, x: segment.offset, width: segment.width, padding: padding, scale: scale,
+                colors: colors,
+                timing: .sung(
+                    start: segment.start,
+                    end: segment.end,
+                    feather: feather,
+                    canEmphasize: duration >= 1 && segment.range.length <= 8
+                ),
+                lift: lift
+            ))
+        }
+        return rowLayers
+    }
+
+    private static func isLight(_ color: NSColor) -> Bool {
+        guard let rgb = NSColor(cgColor: color.cgColor)?.usingColorSpace(.sRGB) else { return false }
+        return 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent > 0.6
+    }
+
+    /// Renders the part of `row` between `x` and `x + width` (plus `padding` above and below)
+    /// in one color, at the screen's scale.
+    private static func image(
+        of row: PreparedRow,
+        x: CGFloat,
+        width: CGFloat,
+        padding: CGFloat,
+        color: CGColor,
+        scale: CGFloat
+    ) -> CGImage? {
+        let height = row.height + padding * 2
+        let pixelWidth = Int(ceil(width * scale))
+        let pixelHeight = Int(ceil(height * scale))
+        guard pixelWidth > 0, pixelHeight > 0,
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                data: nil,
+                width: pixelWidth,
+                height: pixelHeight,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        context.setFillColor(color)
+        // Unflipped bitmap: the baseline sits the ascender (and padding) below the top.
+        context.textPosition = CGPoint(x: -x, y: padding + row.height - row.font.ascender)
+        CTLineDraw(row.layout, context)
+        return context.makeImage()
     }
 
     private func effect(_ style: MenuBarLineTransition, progress: CGFloat, incoming: Bool) -> Effect {
@@ -345,276 +594,153 @@ final class KaraokeStatusTitleView: NSView {
         return (top + annotation.height - Self.rowOverlap, top)
     }
 
-    private func render(
-        _ line: PreparedLine,
-        originsX: [CGFloat],
-        position: TimeInterval,
-        effect: Effect,
-        in context: CGContext
-    ) {
-        guard effect.alpha > 0.001 else { return }
-        let tops = rowTops(for: line)
-        let body: (CGContext) -> Void = { target in
-            self.drawRow(
-                line.main,
-                position: position,
-                origin: CGPoint(x: originsX[0], y: tops.main + effect.offsetY),
-                in: target
-            )
-            if let annotation = line.annotation, let top = tops.annotation {
-                self.drawRow(
-                    annotation,
-                    position: position,
-                    origin: CGPoint(x: originsX[1], y: top + effect.offsetY),
-                    in: target
+
+    // MARK: - Layer types
+
+    /// The layers of one line: a container (for the line-change effect) holding its rows.
+    private final class LineLayers {
+        let container = CALayer()
+        var rows: [RowLayers] = []
+    }
+
+    /// One row of a line, moved sideways as a whole to scroll long lines.
+    private final class RowLayers {
+        let layer = CALayer()
+        var words: [WordLayers] = []
+        private var shownX: CGFloat = .nan
+
+        init(top: CGFloat, width: CGFloat, height: CGFloat) {
+            layer.frame = CGRect(x: 0, y: top, width: width, height: height)
+        }
+
+        func setOriginX(_ x: CGFloat, scale: CGFloat) {
+            // Whole device pixels keep the text crisp.
+            let snapped = (x * scale).rounded() / scale
+            guard snapped != shownX else { return }
+            shownX = snapped
+            layer.frame.origin.x = snapped
+        }
+    }
+
+    /// One word (or a fixed piece such as the "⏸ " prefix): the dim text, the bright text over
+    /// it revealed by a soft-edged mask, and a transform for the lift and swell.
+    private final class WordLayers {
+        enum Timing {
+            case fixed(fraction: CGFloat, floated: CGFloat)
+            case sung(start: TimeInterval, end: TimeInterval, feather: CGFloat, canEmphasize: Bool)
+        }
+
+        /// How far the glow may spread sideways past the word.
+        private static let glowMargin: CGFloat = 8
+
+        let layer = CALayer()
+        private let dim = CALayer()
+        private let bright = CALayer()
+        private let mask = CAGradientLayer()
+        private let timing: Timing
+        private let lift: CGFloat
+        private let width: CGFloat
+        private let glows: Bool
+
+        private var shownFraction: CGFloat = -1
+        private var shownLift: CGFloat = .nan
+        private var shownEmphasis: CGFloat = -1
+
+        init(
+            row: PreparedRow,
+            x: CGFloat,
+            width: CGFloat,
+            padding: CGFloat,
+            scale: CGFloat,
+            colors: RowColors,
+            timing: Timing,
+            lift: CGFloat
+        ) {
+            self.timing = timing
+            self.lift = lift
+            self.width = width
+            self.glows = colors.glows
+            let height = row.height + padding * 2
+            layer.frame = CGRect(x: x, y: -padding, width: width, height: height)
+
+            for (sublayer, color) in [(dim, colors.inactive), (bright, colors.active)] {
+                sublayer.frame = layer.bounds
+                sublayer.contentsScale = scale
+                sublayer.contents = KaraokeStatusTitleView.image(
+                    of: row, x: x, width: width, padding: padding, color: color, scale: scale
                 )
+                layer.addSublayer(sublayer)
             }
-        }
-        if effect.blurRadius > 0.05 {
-            drawBlurred(body, radius: effect.blurRadius, alpha: effect.alpha, in: context)
-        } else {
-            context.saveGState()
-            context.setAlpha(effect.alpha)
-            body(context)
-            context.restoreGState()
-        }
-    }
+            bright.shadowColor = colors.active
+            bright.shadowOffset = .zero
+            bright.shadowRadius = 3
+            bright.shadowOpacity = 0
 
-    /// Draws `body` into an offscreen bitmap, blurs it and composites it into `context`.
-    /// Only used during a line change, on an image the size of the status item.
-    private func drawBlurred(
-        _ body: (CGContext) -> Void,
-        radius: CGFloat,
-        alpha: CGFloat,
-        in context: CGContext
-    ) {
-        let scale = window?.backingScaleFactor ?? 2
-        let pixelWidth = Int(ceil(bounds.width * scale))
-        let pixelHeight = Int(ceil(bounds.height * scale))
-        guard pixelWidth > 0, pixelHeight > 0,
-              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let bitmap = CGContext(
-                data: nil,
-                width: pixelWidth,
-                height: pixelHeight,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              ) else { return }
-        // Match the view's flipped, point-based coordinates.
-        bitmap.scaleBy(x: scale, y: scale)
-        bitmap.translateBy(x: 0, y: bounds.height)
-        bitmap.scaleBy(x: 1, y: -1)
-        body(bitmap)
-
-        guard let image = bitmap.makeImage() else { return }
-        let input = CIImage(cgImage: image)
-        let blurred = input.applyingGaussianBlur(sigma: Double(radius * scale)).cropped(to: input.extent)
-        guard let output = ciContext.createCGImage(blurred, from: input.extent) else { return }
-
-        context.saveGState()
-        context.setAlpha(alpha)
-        // The view is flipped; flip back so the image is drawn upright.
-        context.translateBy(x: 0, y: bounds.height)
-        context.scaleBy(x: 1, y: -1)
-        context.draw(output, in: CGRect(origin: .zero, size: bounds.size))
-        context.restoreGState()
-    }
-
-    /// A stretch of a row that sweeps and floats on its own timing: one glyph, or a timed
-    /// segment without glyphs (such as a space).
-    private struct SweepPiece {
-        let rect: CGRect
-        let fraction: CGFloat
-        let lift: CGFloat
-        /// 0…1 for a long held word while it is sung: it swells and, on a dark bar, glows.
-        let emphasis: CGFloat
-        /// Center of the word, for the swell.
-        let anchor: CGPoint
-    }
-
-    private func drawRow(
-        _ row: PreparedRow,
-        position: TimeInterval,
-        origin: CGPoint,
-        in context: CGContext
-    ) {
-        // CoreText lays out in unflipped space; the view is flipped, so the baseline sits at the ascender.
-        let baseline = CGPoint(x: origin.x, y: origin.y + row.font.ascender)
-        let shouldSweep = hasWordTiming || simulateWordTiming
-        guard !row.isPlain, shouldSweep else {
-            draw(row.layout, color: activeColor, at: baseline, in: context)
-            return
-        }
-        guard row.segments.contains(where: { !$0.glyphs.isEmpty }) else {
-            draw(row.layout, color: inactiveColor, at: baseline, in: context)
-            return
+            mask.frame = CGRect(
+                x: -Self.glowMargin, y: 0,
+                width: width + Self.glowMargin * 2, height: height
+            )
+            mask.colors = [CGColor(gray: 0, alpha: 1), CGColor(gray: 0, alpha: 0)]
         }
 
-        // Like Apple Music, each word starts a little low and rises as it is sung. The row stays
-        // centered: waiting words sit half the lift below the rest position, sung ones half above.
-        let lift = wordFloat ? max(0.8, row.font.pointSize * 0.1) : 0
-        // Clip rects only limit the sweep horizontally; vertically they leave room for the lift and glow.
-        let clipTop = origin.y - lift - 4
-        let clipHeight = row.height + lift * 2 + 8
-
-        func piece(offset: CGFloat, width: CGFloat, start: TimeInterval, end: TimeInterval,
-                   segment: Segment?) -> SweepPiece {
-            let fraction = CGFloat(min(1, max(0, (position - start) / max(0.01, end - start))))
-            var floated: CGFloat = 1
+        func update(position: TimeInterval, glowEnabled: Bool) {
+            var fraction: CGFloat
+            var floated: CGFloat
             var emphasis: CGFloat = 0
-            var anchor = CGPoint(x: origin.x + offset + width / 2, y: origin.y + row.height / 2)
-            if let segment {
-                anchor.x = origin.x + segment.offset + segment.width / 2
+            var feather: CGFloat = 0
+            switch timing {
+            case .fixed(let fixedFraction, let fixedFloated):
+                fraction = fixedFraction
+                floated = fixedFloated
+            case .sung(let start, let end, let edge, let canEmphasize):
+                feather = edge
+                let duration = end - start
+                fraction = CGFloat(min(1, max(0, (position - start) / max(0.01, duration))))
                 // The whole word floats together, over its sung time (at least 0.4 s), easing out.
-                let span = max(0.4, segment.end - segment.start)
-                let progress = min(1, max(0, (position - segment.start) / span))
+                let progress = min(1, max(0, (position - start) / max(0.4, duration)))
                 floated = CGFloat(1 - pow(1 - progress, 3))
                 // Long held words are emphasized while they are sung, peaking halfway.
-                let duration = segment.end - segment.start
-                if wordGlow, duration >= 1, segment.range.length <= 8, position > segment.start, position < segment.end + 0.3 {
-                    let t = (position - segment.start) / (duration + 0.3)
-                    emphasis = CGFloat(sin(.pi * min(1, max(0, t)))) * CGFloat(min(1, (duration - 0.8) / 1.2))
+                if glowEnabled, canEmphasize, position > start, position < end + 0.3 {
+                    let t = min(1, max(0, (position - start) / (duration + 0.3)))
+                    emphasis = CGFloat(sin(.pi * t)) * CGFloat(min(1, (duration - 0.8) / 1.2))
                 }
             }
-            return SweepPiece(
-                rect: CGRect(x: origin.x + offset, y: clipTop, width: width, height: clipHeight),
-                fraction: fraction,
-                lift: lift * (0.5 - floated),
-                emphasis: emphasis,
-                anchor: anchor
-            )
-        }
 
-        var pieces: [SweepPiece] = []
-        if row.prefixWidth > 0 {
-            pieces.append(SweepPiece(
-                rect: CGRect(x: origin.x, y: clipTop, width: row.prefixWidth, height: clipHeight),
-                fraction: 1, lift: -lift * 0.5, emphasis: 0, anchor: .zero
-            ))
-        }
-        for segment in row.segments where segment.width > 0 {
-            if segment.glyphs.isEmpty {
-                pieces.append(piece(offset: segment.offset, width: segment.width,
-                                    start: segment.start, end: segment.end, segment: segment))
+            let liftNow = lift * (0.5 - floated)
+            if abs(liftNow - shownLift) > 0.005 || abs(emphasis - shownEmphasis) > 0.001 || shownLift.isNaN {
+                var transform = CATransform3DMakeTranslation(0, liftNow, 0)
+                if emphasis > 0.001 {
+                    let swell = 1 + 0.07 * emphasis
+                    transform = CATransform3DScale(transform, swell, swell, 1)
+                }
+                layer.transform = transform
+                shownLift = liftNow
             }
-            for glyph in segment.glyphs {
-                pieces.append(piece(offset: glyph.offset, width: glyph.width,
-                                    start: glyph.start, end: glyph.end, segment: segment))
-            }
-        }
 
-        // Batch the pieces at rest (not yet sung, or sung and settled) into one draw per color;
-        // only the few in motion are drawn one by one.
-        let waiting = CGMutablePath()
-        let settled = CGMutablePath()
-        var moving: [SweepPiece] = []
-        for piece in pieces {
-            if piece.fraction <= 0, piece.lift >= lift * 0.5, piece.emphasis == 0 {
-                waiting.addRect(piece.rect)
-            } else if piece.fraction >= 1, piece.lift <= -lift * 0.5, piece.emphasis == 0 {
-                settled.addRect(piece.rect)
-            } else {
-                moving.append(piece)
+            if abs(emphasis - shownEmphasis) > 0.001 {
+                let glow = glows ? emphasis : 0
+                bright.shadowOpacity = Float(0.85 * glow)
+                bright.shadowRadius = 3 * max(glow, 0.01)
+                shownEmphasis = emphasis
+            }
+
+            guard abs(fraction - shownFraction) > 0.0005 else { return }
+            shownFraction = fraction
+            dim.isHidden = fraction >= 1
+            bright.isHidden = fraction <= 0
+            if fraction > 0, fraction < 1 {
+                if bright.mask == nil {
+                    bright.mask = mask
+                }
+                // The edge fades over part of the word; it enters from the left and leaves at the right.
+                let edge = (width + feather) * fraction
+                let maskWidth = width + Self.glowMargin * 2
+                mask.startPoint = CGPoint(x: (edge - feather + Self.glowMargin) / maskWidth, y: 0.5)
+                mask.endPoint = CGPoint(x: (edge + Self.glowMargin) / maskWidth, y: 0.5)
+            } else if bright.mask != nil {
+                bright.mask = nil
             }
         }
-        draw(row.layout, color: inactiveColor, at: baseline.offsetBy(dy: lift * 0.5), in: context, clippedTo: waiting)
-        draw(row.layout, color: activeColor, at: baseline.offsetBy(dy: -lift * 0.5), in: context, clippedTo: settled)
-        for piece in moving {
-            drawMoving(piece, layout: row.layout, baseline: baseline.offsetBy(dy: piece.lift), in: context)
-        }
-    }
-
-    /// Draws a piece mid-sweep: inactive underneath, then the highlight with a soft leading edge.
-    private func drawMoving(_ piece: SweepPiece, layout: CTLine, baseline: CGPoint, in context: CGContext) {
-        context.saveGState()
-        defer { context.restoreGState() }
-        if piece.emphasis > 0.001 {
-            // Swell the word around its center; the clip rects scale with it.
-            let scale = 1 + 0.07 * piece.emphasis
-            context.translateBy(x: piece.anchor.x, y: piece.anchor.y)
-            context.scaleBy(x: scale, y: scale)
-            context.translateBy(x: -piece.anchor.x, y: -piece.anchor.y)
-        }
-
-        let rect = piece.rect
-        if piece.fraction < 1 {
-            draw(layout, color: inactiveColor, at: baseline, in: context, clippedTo: CGPath(rect: rect, transform: nil))
-        }
-        guard piece.fraction > 0 else { return }
-
-        // A glow only reads as light on a dark bar; on a light bar it would look like a smudge.
-        let glow = piece.emphasis > 0.01 && Self.isLight(activeColor) ? piece.emphasis : 0
-        if glow > 0 {
-            // The shadow of a transparency layer is clipped by the outer clip only, so the glow
-            // can spill past the glyph box while the text itself stays inside it.
-            context.clip(to: rect.insetBy(dx: -8, dy: 0))
-            context.setShadow(offset: .zero, blur: 6 * glow, color: activeColor.withAlphaComponent(0.85 * glow).cgColor)
-            context.beginTransparencyLayer(auxiliaryInfo: nil)
-        }
-        drawHighlight(piece, layout: layout, baseline: baseline, in: context)
-        if glow > 0 {
-            context.endTransparencyLayer()
-        }
-    }
-
-    private func drawHighlight(_ piece: SweepPiece, layout: CTLine, baseline: CGPoint, in context: CGContext) {
-        let rect = piece.rect
-        guard piece.fraction < 1 else {
-            draw(layout, color: activeColor, at: baseline, in: context, clippedTo: CGPath(rect: rect, transform: nil))
-            return
-        }
-        // The edge fades over part of the glyph; it enters from the left and leaves at the right.
-        let feather = min(rect.width * 0.6, 8)
-        let edge = rect.minX + (rect.width + feather) * piece.fraction
-        let solid = CGRect(x: rect.minX, y: rect.minY, width: max(0, edge - feather - rect.minX), height: rect.height)
-        if solid.width > 0 {
-            draw(layout, color: activeColor, at: baseline, in: context, clippedTo: CGPath(rect: solid, transform: nil))
-        }
-        context.saveGState()
-        context.clip(to: rect)
-        context.clip(to: CGRect(x: edge - feather, y: rect.minY, width: feather, height: rect.height), mask: Self.featherMask)
-        draw(layout, color: activeColor, at: baseline, in: context)
-        context.restoreGState()
-    }
-
-    private static func isLight(_ color: NSColor) -> Bool {
-        // Resolved against the appearance being drawn (the menu bar's), not the app's.
-        guard let rgb = NSColor(cgColor: color.cgColor)?.usingColorSpace(.sRGB) else { return false }
-        return 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent > 0.6
-    }
-
-    /// Horizontal ramp from opaque (left) to clear (right), stretched over a sweep's soft edge.
-    private static let featherMask: CGImage = {
-        let width = 64
-        let pixels = (0..<width).map { UInt8(255 - $0 * 255 / (width - 1)) }
-        let provider = CGDataProvider(data: Data(pixels) as CFData)!
-        return CGImage(
-            width: width, height: 1, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width,
-            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
-            provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
-        )!
-    }()
-
-    private func draw(
-        _ line: CTLine,
-        color: NSColor,
-        at baseline: CGPoint,
-        in context: CGContext,
-        clippedTo path: CGPath? = nil
-    ) {
-        if path?.isEmpty == true { return }
-        context.saveGState()
-        if let path {
-            context.addPath(path)
-            context.clip()
-        }
-        context.setFillColor(color.cgColor)
-        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        context.textPosition = baseline
-        CTLineDraw(line, context)
-        context.restoreGState()
     }
 
     // MARK: - Horizontal scrolling
@@ -913,7 +1039,7 @@ final class KaraokeStatusTitleView: NSView {
     private func activateTimer() {
         guard displayTimer == nil, isPlaying || transition != nil else { return }
         let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            self?.needsDisplay = true
+            self?.renderFrame()
         }
         displayTimer = timer
         RunLoop.main.add(timer, forMode: .common)
@@ -926,11 +1052,5 @@ final class KaraokeStatusTitleView: NSView {
 
     private func interpolatedPosition(at now: CFTimeInterval) -> TimeInterval {
         basePosition + (isPlaying ? max(0, now - sampledAt) : 0)
-    }
-}
-
-private extension CGPoint {
-    func offsetBy(dy: CGFloat) -> CGPoint {
-        CGPoint(x: x, y: y + dy)
     }
 }

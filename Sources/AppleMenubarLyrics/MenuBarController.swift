@@ -187,6 +187,7 @@ final class MenuBarController: NSObject {
             statusItem.length = NSStatusItem.variableLength
         }
         statusItem.button?.title = title
+        statusItem.button?.setAccessibilityLabel(nil)
     }
 
     /// The width used while a track is loaded, whether it shows lyrics or the song title.
@@ -215,18 +216,19 @@ final class MenuBarController: NSObject {
             limit: 120
         )
         usesTrackWidth = true
-        statusItem.length = trackItemLength(for: button)
-        if button.attributedTitle.string != displayText {
-            button.attributedTitle = NSAttributedString(
-                string: displayText,
-                attributes: [
-                    .font: NSFont.menuBarFont(ofSize: 13),
-                    .foregroundColor: NSColor.clear
-                ]
-            )
+        let length = trackItemLength(for: button)
+        if statusItem.length != length {
+            statusItem.length = length
+        }
+        // The lyrics view draws the text; the button only names it for VoiceOver. A (clear)
+        // button title would be laid out and drawn again on every frame of the lyrics.
+        if !button.title.isEmpty {
+            button.title = ""
+        }
+        if button.accessibilityLabel() != displayText {
+            button.setAccessibilityLabel(displayText)
         }
         karaokeTitleView.isHidden = false
-        karaokeTitleView.needsDisplay = true
     }
 
     private func truncate(_ text: String, limit: Int = 48) -> String {
