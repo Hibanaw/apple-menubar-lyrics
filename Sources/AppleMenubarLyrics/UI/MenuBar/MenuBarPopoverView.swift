@@ -56,6 +56,8 @@ struct MenuBarPopoverView: View {
                     clock: playbackClock,
                     openCount: state.popoverOpenCount,
                     showsPronunciation: state.menuBarShowPronunciation,
+                    pronunciationPosition: state.menuBarPronunciationPosition,
+                    alignsPronunciation: state.menuBarAlignPronunciation,
                     wordFloat: state.menuBarWordFloat,
                     wordGlow: state.menuBarWordGlow
                 ) { time in

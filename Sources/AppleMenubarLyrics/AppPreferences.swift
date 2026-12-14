@@ -20,6 +20,21 @@ enum MenuBarLineTransition: String, CaseIterable, Identifiable {
     }
 }
 
+/// Where the pronunciation goes relative to the lyric.
+enum PronunciationPosition: String, CaseIterable, Identifiable {
+    case above
+    case below
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .above: return L("上方", "Above")
+        case .below: return L("下方", "Below")
+        }
+    }
+}
+
 enum AppPreferences {
     private enum Key {
         static let appLanguage = "app.language"
@@ -30,6 +45,8 @@ enum AppPreferences {
         static let menuBarTransition = "menuBarLyrics.transition"
         static let menuBarLeadTime = "menuBarLyrics.leadTime"
         static let menuBarShowPronunciation = "menuBarLyrics.showPronunciation"
+        static let menuBarPronunciationPosition = "menuBarLyrics.pronunciationPosition"
+        static let menuBarAlignPronunciation = "menuBarLyrics.alignPronunciation"
         static let menuBarWordFloat = "menuBarLyrics.wordFloat"
         static let menuBarWordGlow = "menuBarLyrics.wordGlow"
     }
@@ -118,10 +135,22 @@ enum AppPreferences {
         set { UserDefaults.standard.set(newValue, forKey: Key.menuBarLeadTime) }
     }
 
-    /// Show the pronunciation (transliteration) above the lyric when the song has one.
+    /// Show the pronunciation (transliteration) with the lyric when the song has one.
     static var menuBarLyricsShowPronunciation: Bool {
         get { defaultedBool(Key.menuBarShowPronunciation, default: false) }
         set { UserDefaults.standard.set(newValue, forKey: Key.menuBarShowPronunciation) }
+    }
+
+    static var menuBarLyricsPronunciationPosition: PronunciationPosition {
+        get { enumValue(Key.menuBarPronunciationPosition, default: .above) }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: Key.menuBarPronunciationPosition) }
+    }
+
+    /// Lay each syllable out over (or under) its character, lighting up with it; otherwise the
+    /// pronunciation and the lyric are each laid out (and scrolled) on their own.
+    static var menuBarLyricsAlignPronunciation: Bool {
+        get { defaultedBool(Key.menuBarAlignPronunciation, default: false) }
+        set { UserDefaults.standard.set(newValue, forKey: Key.menuBarAlignPronunciation) }
     }
 
     /// Words rise slightly as they are sung, as in Apple Music.

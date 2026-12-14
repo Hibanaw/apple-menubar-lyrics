@@ -28,6 +28,8 @@ final class AppUIState: ObservableObject {
     @Published var menuBarTransition: MenuBarLineTransition = AppPreferences.menuBarLyricsTransition
     @Published var menuBarLeadTime: Double = AppPreferences.menuBarLyricsLeadTime
     @Published var menuBarShowPronunciation: Bool = AppPreferences.menuBarLyricsShowPronunciation
+    @Published var menuBarPronunciationPosition: PronunciationPosition = AppPreferences.menuBarLyricsPronunciationPosition
+    @Published var menuBarAlignPronunciation: Bool = AppPreferences.menuBarLyricsAlignPronunciation
     @Published var menuBarWordFloat: Bool = AppPreferences.menuBarLyricsWordFloat
     @Published var menuBarWordGlow: Bool = AppPreferences.menuBarLyricsWordGlow
 
@@ -177,6 +179,18 @@ final class AppUIState: ObservableObject {
     func setMenuBarShowPronunciation(_ enabled: Bool) {
         menuBarShowPronunciation = enabled
         AppPreferences.menuBarLyricsShowPronunciation = enabled
+        onMenuBarStyleChanged?()
+    }
+
+    func setMenuBarPronunciationPosition(_ position: PronunciationPosition) {
+        menuBarPronunciationPosition = position
+        AppPreferences.menuBarLyricsPronunciationPosition = position
+        onMenuBarStyleChanged?()
+    }
+
+    func setMenuBarAlignPronunciation(_ enabled: Bool) {
+        menuBarAlignPronunciation = enabled
+        AppPreferences.menuBarLyricsAlignPronunciation = enabled
         onMenuBarStyleChanged?()
     }
 

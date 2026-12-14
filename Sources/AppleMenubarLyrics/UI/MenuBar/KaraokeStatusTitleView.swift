@@ -7,7 +7,7 @@ import QuartzCore
 ///
 /// Playback samples arrive about every 0.25 s; between them the view interpolates the position
 /// and picks the current line itself on every frame, so a line change does not wait for the
-/// next sample. With pronunciation enabled it draws two rows: the reading above the lyric.
+/// next sample. With pronunciation enabled it draws two rows: the lyric and its reading.
 final class KaraokeStatusTitleView: NSView {
     private typealias PreparedRow = KaraokeRow
     private typealias Segment = KaraokeSegment
@@ -22,6 +22,8 @@ final class KaraokeStatusTitleView: NSView {
         let limit: Int
         let twoRows: Bool
         let height: CGFloat
+        let readingBelow: Bool
+        let alignsReading: Bool
 
         func showsSameContent(as other: LineKey) -> Bool {
             line == other.line && placeholder == other.placeholder
@@ -32,6 +34,8 @@ final class KaraokeStatusTitleView: NSView {
         let key: LineKey
         let main: PreparedRow
         let annotation: PreparedRow?
+        /// The reading is laid out word by word under the lyric, so it scrolls with it.
+        var annotationAligned = false
 
         var text: String { main.text }
     }
@@ -86,6 +90,8 @@ final class KaraokeStatusTitleView: NSView {
     private var transitionStyle = AppPreferences.menuBarLyricsTransition
     private var leadTime = AppPreferences.menuBarLyricsLeadTime
     private var showsPronunciation = AppPreferences.menuBarLyricsShowPronunciation
+    private var pronunciationPosition = AppPreferences.menuBarLyricsPronunciationPosition
+    private var alignsPronunciation = AppPreferences.menuBarLyricsAlignPronunciation
     private var wordFloat = AppPreferences.menuBarLyricsWordFloat
     private var wordGlow = AppPreferences.menuBarLyricsWordGlow
 
@@ -170,6 +176,8 @@ final class KaraokeStatusTitleView: NSView {
         transitionStyle = AppPreferences.menuBarLyricsTransition
         leadTime = AppPreferences.menuBarLyricsLeadTime
         showsPronunciation = AppPreferences.menuBarLyricsShowPronunciation
+        pronunciationPosition = AppPreferences.menuBarLyricsPronunciationPosition
+        alignsPronunciation = AppPreferences.menuBarLyricsAlignPronunciation
         wordFloat = AppPreferences.menuBarLyricsWordFloat
         wordGlow = AppPreferences.menuBarLyricsWordGlow
         nextPrepared = nil
@@ -223,7 +231,9 @@ final class KaraokeStatusTitleView: NSView {
             paused: isPaused,
             limit: limit,
             twoRows: line != nil && usesTwoRows,
-            height: bounds.height
+            height: bounds.height,
+            readingBelow: pronunciationPosition == .below,
+            alignsReading: alignsPronunciation
         )
     }
 
@@ -480,6 +490,9 @@ final class KaraokeStatusTitleView: NSView {
         }
         let total = annotation.height + line.main.height - Self.rowOverlap
         let top = floor((height - total) / 2)
+        if line.key.readingBelow {
+            return (top, top + line.main.height - Self.rowOverlap)
+        }
         return (top + annotation.height - Self.rowOverlap, top)
     }
 
@@ -544,6 +557,11 @@ final class KaraokeStatusTitleView: NSView {
         lastDrawTime = now
         return [line.main, line.annotation].enumerated().map { index, row in
             guard let row else { return 0 }
+            // An aligned reading moves with its words.
+            if index == 1, line.annotationAligned, let mainX = renderedOriginsX[0] {
+                renderedOriginsX[1] = mainX
+                return mainX
+            }
             let target = targetOriginX(for: row, position: position)
             let next = renderedOriginsX[index].map { $0 + (target - $0) * blend } ?? target
             renderedOriginsX[index] = next
@@ -570,6 +588,15 @@ final class KaraokeStatusTitleView: NSView {
         let fonts = key.twoRows
             ? Self.twoRowFonts(height: key.height)
             : (main: Self.singleRowFont, annotation: nil)
+        if let annotationFont = fonts.annotation, key.alignsReading, let aligned = line.wordReadings {
+            // Like AMLL: each syllable under its word, lighting up with it.
+            let kept = Self.wordsWithin(limit: key.limit - prefix.count, of: aligned.words, readings: aligned.readings)
+            let rows = KaraokeAlignedRows.make(
+                words: kept.words, readings: kept.readings, prefix: prefix,
+                font: fonts.main, readingFont: annotationFont
+            )
+            return PreparedLine(key: key, main: rows.main, annotation: rows.reading, annotationAligned: true)
+        }
         let main = KaraokeRow.make(
             words: line.words,
             fallbackText: line.text,
@@ -582,8 +609,9 @@ final class KaraokeStatusTitleView: NSView {
         if let annotationFont = fonts.annotation,
            let reading = line.transliteration?.trimmingCharacters(in: .whitespacesAndNewlines),
            !reading.isEmpty {
+            // Laid out on its own, centered and scrolled by itself.
             annotation = KaraokeRow.make(
-                words: Self.pronunciationWords(for: line),
+                words: line.pronunciationWords,
                 fallbackText: reading,
                 prefix: "",
                 font: annotationFont,
@@ -592,6 +620,23 @@ final class KaraokeStatusTitleView: NSView {
             )
         }
         return PreparedLine(key: key, main: main, annotation: annotation)
+    }
+
+    /// The words that fit in `limit` characters; a cut line ends with "…".
+    private static func wordsWithin(
+        limit: Int,
+        of words: [LyricWord],
+        readings: [String?]
+    ) -> (words: [LyricWord], readings: [String?]) {
+        var used = 0
+        for (index, word) in words.enumerated() {
+            used += word.text.count
+            if used > max(1, limit) {
+                let ellipsis = LyricWord(text: "…", start: word.start, end: word.end)
+                return (Array(words[..<index]) + [ellipsis], Array(readings[..<index]) + [nil])
+            }
+        }
+        return (words, readings)
     }
 
     /// The largest lyric font, with a reading font about 70 % of it, whose rows fit `height`.
@@ -607,36 +652,6 @@ final class KaraokeStatusTitleView: NSView {
             size -= 0.5
         }
         return (NSFont.menuBarFont(ofSize: 9), NSFont.systemFont(ofSize: 7, weight: .medium))
-    }
-
-    /// Splits a line's pronunciation into timed syllables.
-    ///
-    /// When the reading has one token per timed unit (typical for Chinese: one syllable per
-    /// character), each token takes that unit's timing. Otherwise the tokens share the line's
-    /// sung span in proportion to their length. Lines without word timing get no timing.
-    static func pronunciationWords(for line: LyricLine) -> [LyricWord] {
-        guard let reading = line.transliteration,
-              !line.words.isEmpty else { return [] }
-        let tokens = reading.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !tokens.isEmpty else { return [] }
-        func spaced(_ index: Int) -> String {
-            index < tokens.count - 1 ? tokens[index] + " " : tokens[index]
-        }
-
-        let timed = line.words.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
-        if timed.count == tokens.count {
-            return tokens.indices.map { LyricWord(text: spaced($0), start: timed[$0].start, end: timed[$0].end) }
-        }
-
-        let start = line.words.first?.start ?? line.time
-        let end = max(start, line.words.last?.end ?? start)
-        let totalLength = Double(tokens.reduce(0) { $0 + $1.count })
-        var cursor = start
-        return tokens.indices.map { index in
-            let span = (end - start) * Double(tokens[index].count) / max(1, totalLength)
-            defer { cursor += span }
-            return LyricWord(text: spaced(index), start: cursor, end: cursor + span)
-        }
     }
 
     // MARK: - Timing

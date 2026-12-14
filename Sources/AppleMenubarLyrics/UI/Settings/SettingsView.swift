@@ -137,15 +137,42 @@ private struct MenuBarSettingsSection: View {
             SettingsCard(title: L("发音", "Pronunciation")) {
                 VStack(alignment: .leading, spacing: 8) {
                     SettingsToggleRow(
-                        title: L("在歌词上方显示发音", "Show Pronunciation Above Lyrics"),
+                        title: L("显示发音", "Show Pronunciation"),
                         isOn: Binding(
                             get: { state.menuBarShowPronunciation },
                             set: { state.setMenuBarShowPronunciation($0) }
                         )
                     )
+                    HStack {
+                        Text(L("位置", "Position"))
+                        Spacer()
+                        Picker(
+                            "",
+                            selection: Binding(
+                                get: { state.menuBarPronunciationPosition },
+                                set: { state.setMenuBarPronunciationPosition($0) }
+                            )
+                        ) {
+                            ForEach(PronunciationPosition.allCases) { position in
+                                Text(position.title).tag(position)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 140)
+                    }
+                    .disabled(!state.menuBarShowPronunciation)
+                    SettingsToggleRow(
+                        title: L("与歌词逐字对齐", "Align with Each Character"),
+                        isOn: Binding(
+                            get: { state.menuBarAlignPronunciation },
+                            set: { state.setMenuBarAlignPronunciation($0) }
+                        )
+                    )
+                    .disabled(!state.menuBarShowPronunciation)
                     Text(L(
-                        "仅在歌曲提供发音（音译）时生效，菜单栏改为两行小字显示。翻译不会显示在菜单栏。",
-                        "Only for songs that come with pronunciation; the menu bar then shows two smaller rows. Translations are not shown in the menu bar."
+                        "仅在歌曲提供发音（音译）时生效，菜单栏改为两行小字显示。逐字对齐时每个音节排在对应的字上（下），字距会随之拉开；不对齐时发音和歌词各自排版、各自滚动。翻译不会显示在菜单栏。",
+                        "Only for songs that come with pronunciation; the menu bar then shows two smaller rows. When aligned, each syllable sits over (or under) its character, spreading the characters apart; otherwise the pronunciation and the lyric are laid out and scrolled on their own. Translations are not shown in the menu bar."
                     ))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)

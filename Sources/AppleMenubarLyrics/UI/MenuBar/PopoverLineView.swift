@@ -3,41 +3,92 @@ import SwiftUI
 
 /// A word-timed lyric line (and its pronunciation) laid out for the panel: wrapped to the
 /// panel's width, measured once and cached, so the list costs nothing to re-evaluate.
+///
+/// The pronunciation goes above or below the lyric: either aligned, each syllable over its
+/// character and lighting up with it (as AMLL shows per-word romanization), or on its own rows.
 final class PopoverLineLayout {
     static let mainFont = NSFont.systemFont(ofSize: 17, weight: .bold)
     static let readingFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
-    /// Space between rows (wrapped lines, and the reading above the lyric).
-    static let rowSpacing: CGFloat = 1
+    /// Space between wrapped lines.
+    static let rowSpacing: CGFloat = 2
+    /// Readings sit close to their lyric.
+    static let readingSpacing: CGFloat = 0
 
-    let readingRows: [KaraokeRow]
-    /// Whether the reading has syllable timing; otherwise it is shown as a whole.
-    let readingIsTimed: Bool
-    let mainRows: [KaraokeRow]
+    struct Row {
+        let row: KaraokeRow
+        let top: CGFloat
+        /// Lights up word by word; otherwise shown as a whole.
+        let isTimed: Bool
+        /// Holds the end of the line: its last held word is emphasized more.
+        let endsLine: Bool
+    }
+
+    let rows: [Row]
     let height: CGFloat
 
     private static let cache = NSCache<NSString, PopoverLineLayout>()
 
-    private init(main: [LyricWord], reading: String?, readingWords: [LyricWord], width: CGFloat) {
-        mainRows = KaraokeRow.wrapped(words: main, fallbackText: "", font: Self.mainFont, width: width)
-        if let reading {
-            readingIsTimed = !readingWords.isEmpty
-            // An untimed reading wraps the same way, word by word, without timing.
-            let words = readingIsTimed ? readingWords : Self.untimedWords(reading)
-            readingRows = KaraokeRow.wrapped(words: words, fallbackText: reading, font: Self.readingFont, width: width)
-        } else {
-            readingIsTimed = false
-            readingRows = []
+    private init(line: LyricLine, reading: String?, below: Bool, aligned: Bool, width: CGFloat) {
+        var rows: [Row] = []
+        var top: CGFloat = 0
+        func add(_ row: KaraokeRow, isTimed: Bool, endsLine: Bool, spacing: CGFloat) {
+            if !rows.isEmpty { top += spacing }
+            rows.append(Row(row: row, top: top, isTimed: isTimed, endsLine: endsLine))
+            top += row.height
         }
-        let rows = readingRows + mainRows
-        height = rows.map(\.height).reduce(0, +) + Self.rowSpacing * CGFloat(max(0, rows.count - 1))
+
+        if reading != nil, aligned, let readings = line.wordReadings {
+            // Each syllable over (or under) its character, wrapped together.
+            let pairs = KaraokeAlignedRows.wrapped(
+                words: readings.words, readings: readings.readings,
+                font: Self.mainFont, readingFont: Self.readingFont, width: width
+            )
+            for (index, pair) in pairs.enumerated() {
+                let isLast = index == pairs.count - 1
+                let ordered = below ? [pair.main, pair.reading] : [pair.reading, pair.main]
+                add(ordered[0], isTimed: true, endsLine: isLast, spacing: Self.rowSpacing)
+                add(ordered[1], isTimed: true, endsLine: isLast, spacing: Self.readingSpacing)
+            }
+        } else {
+            // The lyric and the pronunciation each wrapped on their own.
+            let main = KaraokeRow.wrapped(words: line.words, fallbackText: "", font: Self.mainFont, width: width)
+                .map { (row: $0, isTimed: true) }
+            var readingRows: [(row: KaraokeRow, isTimed: Bool)] = []
+            if let reading {
+                let timed = line.pronunciationWords
+                let words = timed.isEmpty ? Self.untimedWords(reading) : timed
+                readingRows = KaraokeRow.wrapped(
+                    words: words, fallbackText: reading, font: Self.readingFont, width: width
+                ).map { (row: $0, isTimed: !timed.isEmpty) }
+            }
+            let groups = below ? [main, readingRows] : [readingRows, main]
+            for (groupIndex, group) in groups.enumerated() {
+                for (index, item) in group.enumerated() {
+                    add(
+                        item.row,
+                        isTimed: item.isTimed,
+                        endsLine: index == group.count - 1,
+                        spacing: index == 0 && groupIndex > 0 ? Self.readingSpacing : Self.rowSpacing
+                    )
+                }
+            }
+        }
+        self.rows = rows
+        height = top
     }
 
-    static func layout(for line: LyricLine, reading: String?, readingWords: [LyricWord], width: CGFloat) -> PopoverLineLayout {
-        let key = "\(width)|\(line.time)|\(line.text)|\(reading ?? "-")|\(readingWords.count)" as NSString
+    static func layout(
+        for line: LyricLine,
+        reading: String?,
+        below: Bool,
+        aligned: Bool,
+        width: CGFloat
+    ) -> PopoverLineLayout {
+        let key = "\(width)|\(below)|\(aligned)|\(line.time)|\(line.text)|\(reading ?? "-")" as NSString
         if let cached = cache.object(forKey: key) {
             return cached
         }
-        let layout = PopoverLineLayout(main: line.words, reading: reading, readingWords: readingWords, width: width)
+        let layout = PopoverLineLayout(line: line, reading: reading, below: below, aligned: aligned, width: width)
         cache.setObject(layout, forKey: key)
         return layout
     }
@@ -193,24 +244,22 @@ final class PopoverLineNSView: NSView {
         CATransaction.setDisableActions(true)
         rows.forEach { $0.layers.layer.removeFromSuperlayer() }
         rows = []
-        var top: CGFloat = 0
-        let all = layout.readingRows.map { ($0, layout.readingIsTimed) } + layout.mainRows.map { ($0, true) }
-        for (row, isTimed) in all {
+        for item in layout.rows {
             let layers = KaraokeRowLayers.make(
-                row: row,
-                top: top,
+                row: item.row,
+                top: item.top,
                 colors: colors,
                 scale: scale,
-                sweeps: isTimed,
+                sweeps: item.isTimed,
                 float: state.float,
                 // Untimed text is drawn dim, and brightened as a whole on the current line.
                 staticPiece: .init(color: colors.active, fraction: 0),
                 // Sung lines fade back to dim: the dim text stays under the lit text.
-                keepsDim: true
+                keepsDim: true,
+                endsLine: item.endsLine
             )
             content.addSublayer(layers.layer)
-            rows.append((layers, isTimed))
-            top += row.height + PopoverLineLayout.rowSpacing
+            rows.append((layers, item.isTimed))
         }
         content.frame = CGRect(x: 0, y: 0, width: max(bounds.width, 1), height: layout.height)
         applyOpacities()

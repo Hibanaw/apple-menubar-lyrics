@@ -26,8 +26,11 @@ struct PopoverLyricsView: View {
     let clock: PlaybackClock
     /// Changes every time the popover opens, to jump straight to the current line.
     let openCount: Int
-    /// Show each line's pronunciation above it, when the song has one.
+    /// Show each line's pronunciation with it, when the song has one.
     let showsPronunciation: Bool
+    let pronunciationPosition: PronunciationPosition
+    /// Each syllable over (or under) its character.
+    let alignsPronunciation: Bool
     /// Same word effects as the menu bar.
     let wordFloat: Bool
     let wordGlow: Bool
@@ -62,6 +65,7 @@ struct PopoverLyricsView: View {
                         LyricRow(
                             text: text,
                             reading: reading(at: index),
+                            readingBelow: pronunciationPosition == .below,
                             karaoke: karaoke(at: index),
                             distance: distance(from: index),
                             isPast: (currentIndex ?? -1) > index,
@@ -108,6 +112,9 @@ struct PopoverLyricsView: View {
                 // Rows change height; put the current line back where it belongs.
                 scrollToCurrentAfterLayout(proxy)
             }
+            .onChange(of: alignsPronunciation) { _ in
+                scrollToCurrentAfterLayout(proxy)
+            }
             .onChange(of: openCount) { _ in
                 follow.resume()
                 scrollToCurrentAfterLayout(proxy)
@@ -135,7 +142,8 @@ struct PopoverLyricsView: View {
             layout: PopoverLineLayout.layout(
                 for: line,
                 reading: reading,
-                readingWords: reading == nil ? [] : KaraokeStatusTitleView.pronunciationWords(for: line),
+                below: pronunciationPosition == .below,
+                aligned: alignsPronunciation,
                 width: Self.textWidth
             ),
             clock: clock,
@@ -218,6 +226,7 @@ private struct KaraokeTiming {
 private struct LyricRow: View {
     let text: String
     let reading: String?
+    let readingBelow: Bool
     let karaoke: KaraokeTiming?
     /// Lines away from the current one, or `nil` when the lyrics have no timing.
     let distance: Int?
@@ -298,10 +307,13 @@ private struct LyricRow: View {
             .frame(height: karaoke.layout.height)
         } else {
             VStack(alignment: .leading, spacing: 1) {
-                if let reading {
+                if let reading, !readingBelow {
                     Text(reading).font(Self.readingFont)
                 }
                 Text(displayText).font(Self.lineFont)
+                if let reading, readingBelow {
+                    Text(reading).font(Self.readingFont)
+                }
             }
             .foregroundStyle(Color.primary.opacity(opacity))
             .multilineTextAlignment(.leading)
