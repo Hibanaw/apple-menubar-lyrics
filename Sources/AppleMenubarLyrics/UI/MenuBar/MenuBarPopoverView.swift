@@ -55,7 +55,9 @@ struct MenuBarPopoverView: View {
                     position: lyricsPosition,
                     clock: playbackClock,
                     openCount: state.popoverOpenCount,
-                    showsPronunciation: state.menuBarShowPronunciation
+                    showsPronunciation: state.menuBarShowPronunciation,
+                    wordFloat: state.menuBarWordFloat,
+                    wordGlow: state.menuBarWordGlow
                 ) { time in
                     state.onSeek?(time)
                 }

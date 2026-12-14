@@ -28,6 +28,9 @@ struct PopoverLyricsView: View {
     let openCount: Int
     /// Show each line's pronunciation above it, when the song has one.
     let showsPronunciation: Bool
+    /// Same word effects as the menu bar.
+    let wordFloat: Bool
+    let wordGlow: Bool
     let onSeek: (TimeInterval) -> Void
 
     @StateObject private var follow = ScrollFollow()
@@ -58,6 +61,7 @@ struct PopoverLyricsView: View {
                             reading: reading(at: index),
                             karaoke: karaoke(at: index),
                             distance: distance(from: index),
+                            isPast: (currentIndex ?? -1) > index,
                             isFocused: !isHovering,
                             isSeekable: lyrics.isSynced
                         ) {
@@ -118,15 +122,17 @@ struct PopoverLyricsView: View {
         return abs(index - currentIndex)
     }
 
-    /// Word timing for the current line, when the lyrics have it.
+    /// Word timing for a line, when the lyrics have it.
     private func karaoke(at index: Int) -> KaraokeTiming? {
-        guard index == currentIndex, lyrics.hasKaraoke, lyrics.lines.indices.contains(index) else { return nil }
+        guard lyrics.hasKaraoke, lyrics.lines.indices.contains(index) else { return nil }
         let line = lyrics.lines[index]
         guard !line.words.isEmpty else { return nil }
         return KaraokeTiming(
             words: line.words,
             readingWords: reading(at: index) == nil ? [] : KaraokeStatusTitleView.pronunciationWords(for: line),
-            clock: clock
+            clock: clock,
+            float: wordFloat,
+            glow: wordGlow
         )
     }
 
@@ -149,7 +155,8 @@ struct PopoverLyricsView: View {
     private func scroll(_ proxy: ScrollViewProxy, to currentIndex: Int?, animated: Bool) {
         guard let index = currentIndex ?? (lyrics.isSynced ? 0 : nil) else { return }
         if animated {
-            withAnimation(.easeInOut(duration: 0.3)) {
+            // A soft spring, like Apple Music's lyrics scrolling.
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.88)) {
                 proxy.scrollTo(index, anchor: Self.focusAnchor)
             }
         } else {
@@ -191,12 +198,14 @@ private final class ScrollFollow: ObservableObject {
     }
 }
 
-/// What the current row needs to light up its words.
+/// What a row needs to light up its words.
 private struct KaraokeTiming {
     let words: [LyricWord]
     /// Timed syllables of the pronunciation, or empty when it is hidden or untimed.
     let readingWords: [LyricWord]
     let clock: PlaybackClock
+    let float: Bool
+    let glow: Bool
 }
 
 private struct LyricRow: View {
@@ -205,6 +214,7 @@ private struct LyricRow: View {
     let karaoke: KaraokeTiming?
     /// Lines away from the current one, or `nil` when the lyrics have no timing.
     let distance: Int?
+    let isPast: Bool
     /// Dim and blur lines away from the current one (off while the pointer is over the list).
     let isFocused: Bool
     let isSeekable: Bool
@@ -215,17 +225,27 @@ private struct LyricRow: View {
     /// Unsung text: other lines, and the part of the current line not reached yet.
     private static let dimOpacity: Double = 0.32
 
-    private static let readingFont = Font.system(size: 11, weight: .semibold)
-    private static let lineFont = Font.system(size: 17, weight: .bold)
+    private static let readingFontSize: CGFloat = 11
+    private static let lineFontSize: CGFloat = 17
+    private static let readingFont = Font.system(size: readingFontSize, weight: .semibold)
+    private static let lineFont = Font.system(size: lineFontSize, weight: .bold)
 
     private var displayText: String {
         text.trimmingCharacters(in: .whitespaces).isEmpty ? "♪" : text
     }
 
+    private var isCurrent: Bool { distance == 0 }
+
+    /// Brightness of text drawn as a whole (lines without word timing).
     private var opacity: Double {
         guard let distance else { return 0.8 }
         if distance == 0 { return 1 }
-        return isFocused ? Self.dimOpacity : 0.5
+        return restingOpacity
+    }
+
+    /// Lines other than the current one; a little brighter while the pointer is over the list.
+    private var restingOpacity: Double {
+        isFocused ? Self.dimOpacity : 0.5
     }
 
     private var blur: CGFloat {
@@ -236,7 +256,6 @@ private struct LyricRow: View {
     var body: some View {
         Button(action: action) {
             content
-                .foregroundStyle(Color.primary.opacity(opacity))
                 .blur(radius: blur)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -248,7 +267,10 @@ private struct LyricRow: View {
                         .fill(Color.primary.opacity(isHovering && isSeekable ? 0.08 : 0))
                 )
                 .contentShape(Rectangle())
-                .animation(.easeInOut(duration: 0.35), value: distance)
+                // When the current line moves on, its lit words fade back to dim and the next line
+                // brightens, instead of switching at once.
+                .animation(.easeInOut(duration: 0.45), value: distance)
+                .animation(.easeInOut(duration: 0.25), value: isFocused)
         }
         .buttonStyle(.plain)
         .disabled(!isSeekable)
@@ -257,8 +279,10 @@ private struct LyricRow: View {
 
     @ViewBuilder
     private var content: some View {
-        if let karaoke {
-            // Redraw the current line on every frame while playing, so the highlight moves smoothly.
+        if let karaoke, #available(macOS 13.0, *) {
+            wordByWord(karaoke)
+        } else if let karaoke, isCurrent {
+            // Older systems: brighten character by character.
             TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !karaoke.clock.isPlaying)) { context in
                 let position = karaoke.clock.position(at: context.date)
                 rows(
@@ -268,7 +292,52 @@ private struct LyricRow: View {
             }
         } else {
             rows(reading: reading.map(Text.init), line: Text(displayText))
+                .foregroundStyle(Color.primary.opacity(opacity))
         }
+    }
+
+    /// Every word-timed row uses the same view, so a row keeps its identity when it becomes or
+    /// stops being the current line and the change can animate. Only the current row redraws
+    /// every frame.
+    @available(macOS 13.0, *)
+    private func wordByWord(_ karaoke: KaraokeTiming) -> some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !(isCurrent && karaoke.clock.isPlaying))) { context in
+            let phase: KaraokePhase = isCurrent
+                ? .singing(karaoke.clock.position(at: context.date))
+                : (isPast ? .sung : .upcoming)
+            VStack(alignment: .leading, spacing: 1) {
+                if let reading {
+                    if karaoke.readingWords.isEmpty {
+                        Text(reading)
+                            .font(Self.readingFont)
+                            .foregroundStyle(Color.primary.opacity(isCurrent ? 1 : restingOpacity))
+                    } else {
+                        KaraokeWordsView(
+                            words: karaoke.readingWords,
+                            phase: phase,
+                            style: style(karaoke, font: Self.readingFont, size: Self.readingFontSize)
+                        )
+                    }
+                }
+                KaraokeWordsView(
+                    words: karaoke.words,
+                    phase: phase,
+                    style: style(karaoke, font: Self.lineFont, size: Self.lineFontSize)
+                )
+            }
+        }
+    }
+
+    private func style(_ karaoke: KaraokeTiming, font: Font, size: CGFloat) -> KaraokeStyle {
+        KaraokeStyle(
+            font: font,
+            fontSize: size,
+            dimOpacity: isCurrent ? Self.dimOpacity : restingOpacity,
+            // Only the current line shows lit words; sung lines fade back to dim.
+            highlight: isCurrent ? 1 : 0,
+            float: karaoke.float,
+            glow: karaoke.glow
+        )
     }
 
     private func rows(reading: Text?, line: Text) -> some View {
@@ -280,8 +349,7 @@ private struct LyricRow: View {
         }
     }
 
-    /// The line as one `Text` whose characters brighten as they are sung: each word's time is
-    /// shared evenly by its characters, and the character being sung fades in.
+    /// Fallback for macOS 12: the line as one `Text` whose characters brighten as they are sung.
     private static func sweep(_ words: [LyricWord], fallback: String, at position: TimeInterval) -> Text {
         guard !words.isEmpty else { return Text(fallback) }
         var result = Text("")
