@@ -1,5 +1,9 @@
 # 菜单栏逐字歌词：CoreText 绘制与排版缓存
 
+> **已过时。** 菜单栏和弹出面板现在都改用图层渲染：每行歌词只渲染一次成图片，每帧只改图层属性，
+> 由屏幕刷新回调驱动，详见 [KaraokeLayers.swift](../../Sources/AppleMenubarLyrics/UI/MenuBar/KaraokeLayers.swift)。
+> 本文记录的 `drawLine` 逐帧绘制路径已删除；排版缓存与下一行预排版仍然保留。
+
 ## 背景
 
 优化前的绘制和排版路径有两处重复工作：

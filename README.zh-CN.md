@@ -15,20 +15,27 @@
 ## 功能
 
 - 原生 AppKit 菜单栏应用，不显示 Dock 图标
-- 使用 Apple Music TTML 实现词级卡拉 OK 高亮，在播放位置采样之间以 60 fps 平滑更新
+- 使用 Apple Music TTML 实现词级卡拉 OK 高亮，以 Core Animation 图层渲染并与屏幕刷新同步，
+  播放时只占单核几个百分点的 CPU
+- 类 Apple Music 的动效：中日文逐字浮起（其他语言逐词），高亮边缘柔和；长音逐个字母
+  放大、散开、发光并拱起
 - 播放歌曲期间菜单栏项宽度保持不变，按 MacBook 和刘海屏自动调整或手动设置；长歌词在状态项内部滚动
 - 准时换句（可调提前量），换句可选模糊、淡入淡出或滑动效果
-- 类 Apple Music 的逐字浮起、柔和的高亮边缘，长音轻微放大（深色菜单栏下还会发光）
-- 可选双行显示，在歌词上方标注发音
+- 可选显示发音（音译），放在歌词上方或下方；可以单独排版，也可以逐字对齐，
+  让每个音节跟着对应的字一起高亮
 - 默认歌词颜色随菜单栏深浅自动切换，也可以在设置中自定义颜色
 - 歌词只有行级时间时，可选择模拟逐字推进
-- 弹出面板迷你播放器：专辑封面、上一首 / 播放暂停 / 下一首、进度条
+- 弹出面板：迷你播放器（专辑封面、上一首 / 播放暂停 / 下一首、进度条）和完整歌词；
+  当前行逐字高亮，其他行按距离变暗、模糊，点击某行即可跳转
 - 切换歌曲后自动重新扫描歌词缓存
 - 无第三方依赖、无数据分析、不提取账户令牌、不检查更新，也不会主动请求歌词
 
 Apple Music 提供带时间信息的 `<span>` 元素，一个 span 可能包含一个或多个
 字符。当 span 包含多个字符时，应用会在其时间范围内插值显示高亮进度；Apple
 不一定为每个字符单独提供时间戳。
+
+逐字动效参考了 [AMLL（applemusic-like-lyrics）](https://github.com/amll-dev/applemusic-like-lyrics)
+对 Apple Music 歌词效果的开源研究中的参数。本应用用原生方式重新实现，不包含 AMLL 的代码。
 
 ## 工作原理
 
@@ -164,8 +171,10 @@ open "/Applications/Apple Menubar Lyrics.app"
 | --- | --- |
 | 专辑封面 | 打开 Music.app |
 | 上一首 / 播放暂停 / 下一首、进度条 | 控制 Music.app 播放 |
+| 歌词 | 点击某行跳转到该处；滚动列表后会暂停跟随几秒 |
 | 刷新 | 重新扫描 Music.app 的本地歌词缓存 |
-| 设置 | 单页：宽度、换句、发音、颜色、逐字效果、语言、诊断日志 |
+| 注音 | 显示或隐藏发音（歌曲提供时） |
+| 设置 | 单页：宽度、换句、发音（位置、对齐）、颜色、逐字效果、语言、诊断日志 |
 | 退出 | 退出应用 |
 
 ## 诊断日志
@@ -216,7 +225,8 @@ Sources/AppleMenubarLyrics/
   AppPreferences.swift                  UserDefaults 设置
   DiagnosticLogger.swift                有大小上限的本地诊断日志
   AppleScriptRunner.swift               AppleScript 执行工具
-  UI/MenuBar/                           卡拉 OK 歌词视图和弹出面板
+  UI/MenuBar/KaraokeLayers.swift        卡拉 OK 歌词行的共用图层渲染
+  UI/MenuBar/                           菜单栏歌词视图、弹出面板和玻璃面板
   UI/Settings/                          设置窗口
 Sources/PlaybackHelper/                 读取 Music.app 播放状态的辅助进程
 
@@ -235,7 +245,8 @@ scripts/create-release-artifacts.sh     Universal ZIP 和 DMG 生成
 - Music.app 下载对应响应后，歌词才能显示。
 - 缓存缺失时，本应用不会主动下载，只会重新扫描本地缓存。
 - 状态栏项目无法使用 MacBook 刘海左侧的应用菜单区域；菜单栏图标过多时，macOS
-  可能把歌词项隐藏在刘海后面。
+  可能把歌词项隐藏在刘海后面，或收进菜单栏的溢出菜单。
+- 发音逐字对齐只适用于音节数与所唱字（词）数一致的歌词行，其余行会退回单独一行显示。
 - 应用使用本地 ad-hoc 签名，没有经过 Apple 公证。
 
 ## 参与贡献

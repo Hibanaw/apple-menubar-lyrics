@@ -18,19 +18,25 @@ the built-in updater were removed.
 ## Features
 
 - Native AppKit menu bar app with no Dock icon
-- Word-timed karaoke highlighting from Apple Music TTML, drawn at 60 fps between
-  playback samples
+- Word-timed karaoke highlighting from Apple Music TTML, rendered as Core
+  Animation layers in step with the display refresh, so playing lyrics cost
+  only a few percent of one CPU core
+- Apple Music–style motion: Chinese and Japanese text rises one character at a
+  time as it is sung (other languages word by word) behind a soft sweep edge;
+  long held words swell, spread, glow and arc up letter by letter
 - Constant status item width while a track is loaded, sized for MacBooks and
   notched displays or set by hand; long lines scroll inside the item
 - Lines change on time (with an adjustable lead) and can blur, fade or slide
   into the next one
-- Apple Music–style word float, a soft sweep edge, and a swell (plus a glow on
-  dark menu bars) for held notes
-- Optional two-row display with the pronunciation above the lyric
+- Optional pronunciation (transliteration) row above or below the lyric, either
+  laid out on its own or aligned so each syllable sits with its character and
+  lights up with it
 - Default lyric colors follow the menu bar's light or dark look; custom colors
   can be picked in Settings
 - Optional simulated word sweep for lyrics that only have line timing
-- Popover mini player: artwork, previous / play-pause / next, seek bar
+- Popover with a mini player (artwork, previous / play-pause / next, seek bar)
+  and the full lyrics: the current line lights up word by word, the others are
+  dimmed and blurred by distance, and clicking a line seeks to it
 - Automatic cache rescanning after track changes
 - No third-party packages, analytics, account-token extraction, update checks,
   or lyrics requests
@@ -38,6 +44,11 @@ the built-in updater were removed.
 Apple Music supplies timed `<span>` elements that may contain one or more
 characters. Highlighting inside a multi-character span is interpolated by this
 app; Apple does not necessarily provide a separate timestamp for every character.
+
+The word motion follows the parameters of
+[AMLL (applemusic-like-lyrics)](https://github.com/amll-dev/applemusic-like-lyrics),
+an open-source study of Apple Music's lyrics view. This app reimplements the
+behavior natively and contains none of AMLL's code.
 
 ## How It Works
 
@@ -181,8 +192,10 @@ Click the lyrics in the menu bar to open the popover:
 | --- | --- |
 | Artwork | Open Music.app |
 | Previous / Play-Pause / Next, seek bar | Control playback in Music.app |
+| Lyrics | Click a line to seek to it; scrolling pauses auto-follow for a few seconds |
 | Refresh | Rescan Music.app's local lyrics cache |
-| Settings | One page: width, line change, pronunciation, colors, word effects, language, diagnostic log |
+| Phonetic | Show or hide the pronunciation, when the song has one |
+| Settings | One page: width, line change, pronunciation (position, alignment), colors, word effects, language, diagnostic log |
 | Quit | Exit the app |
 
 ## Diagnostic Log
@@ -234,7 +247,8 @@ Sources/AppleMenubarLyrics/
   AppPreferences.swift                  UserDefaults preferences
   DiagnosticLogger.swift                Bounded local troubleshooting log
   AppleScriptRunner.swift               AppleScript execution helper
-  UI/MenuBar/                           Karaoke title view and popover
+  UI/MenuBar/KaraokeLayers.swift        Shared layer renderer for karaoke rows
+  UI/MenuBar/                           Menu bar title view, popover and glass panel
   UI/Settings/                          Settings window
 Sources/PlaybackHelper/                 Helper that reads Music.app playback state
 
@@ -253,7 +267,10 @@ scripts/create-release-artifacts.sh     Universal ZIP and DMG creation
 - Lyrics cannot appear until Music.app has downloaded the matching response.
 - A cache miss is not automatically fetched by this app; it only rescans locally.
 - Status bar items cannot use the application-menu area to the left of a MacBook
-  notch; with many menu bar icons, macOS may hide the lyrics item behind the notch.
+  notch; with many menu bar icons, macOS may hide the lyrics item behind the notch
+  or move it into the menu bar's overflow.
+- Aligned pronunciation only applies when a line has one syllable per sung
+  character or word; other lines fall back to a separate row.
 - The app bundle is ad-hoc signed for local use, not notarized for distribution.
 
 ## Contributing
