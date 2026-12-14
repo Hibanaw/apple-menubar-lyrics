@@ -46,9 +46,10 @@ final class MenuBarController: NSObject {
         if let panel = glassPanelStorage as? GlassPopoverPanel {
             return panel
         }
-        let panel = GlassPopoverPanel(rootView: MenuBarPopoverView(state: state) { [weak self] in
-            self?.closePopover()
-        })
+        let state = state
+        let panel = GlassPopoverPanel { [weak self] in
+            MenuBarPopoverView(state: state) { self?.closePopover() }
+        }
         panel.onClose = { [weak self] in
             self?.statusItem.button?.highlight(false)
         }
@@ -67,6 +68,12 @@ final class MenuBarController: NSObject {
     private func configurePopover() {
         popover.behavior = .transient
         popover.animates = true
+        popover.delegate = self
+    }
+
+    /// Content is made on each open and dropped on close, so the SwiftUI graph (lyrics,
+    /// timelines) doesn't keep updating while the popover is hidden.
+    private func makePopoverContent() -> NSViewController {
         let rootView = MenuBarPopoverView(state: state) { [weak self] in
             self?.closePopover()
         }
@@ -75,7 +82,7 @@ final class MenuBarController: NSObject {
             // Let NSPopover follow the SwiftUI size, so it stays centered when the content changes.
             hostingController.sizingOptions = [.preferredContentSize]
         }
-        popover.contentViewController = hostingController
+        return hostingController
     }
 
     private func configureStatusItem() {
@@ -114,6 +121,7 @@ final class MenuBarController: NSObject {
             popover.performClose(sender)
         } else {
             state.popoverOpenCount += 1
+            popover.contentViewController = makePopoverContent()
             // NSPopover centers itself on the item using contentSize, which otherwise still holds
             // the 250×250 default; the SwiftUI view then widens the window to the right only.
             if let contentView = popover.contentViewController?.view {
@@ -226,5 +234,11 @@ final class MenuBarController: NSObject {
         guard trimmed.count > limit else { return trimmed }
         let end = trimmed.index(trimmed.startIndex, offsetBy: limit - 1)
         return String(trimmed[..<end]) + "…"
+    }
+}
+
+extension MenuBarController: NSPopoverDelegate {
+    func popoverDidClose(_ notification: Notification) {
+        popover.contentViewController = nil
     }
 }
